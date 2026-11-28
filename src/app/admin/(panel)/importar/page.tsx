@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { startImport } from "../../import-actions";
 import { requireAdmin } from "@/lib/auth";
-import { aiConfigured } from "@/lib/ai/client";
+import { aiConfigured, aiReadsPdf } from "@/lib/ai/client";
 
 export const metadata = { title: "Importar lista" };
 
@@ -19,6 +19,7 @@ async function Import({ searchParams }: { searchParams: Promise<{ ok?: string; e
   const { business } = await requireAdmin();
   if (business.template !== "tienda") return <p className="text-slate-600">La importación es para la tienda.</p>;
   const vision = aiConfigured();
+  const pdf = aiReadsPdf();
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-brand-900">Importar lista o factura</h1>
@@ -28,6 +29,11 @@ async function Import({ searchParams }: { searchParams: Promise<{ ok?: string; e
       {!vision && (
         <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
           La lectura de fotos y PDF no está configurada. Excel y CSV siguen disponibles.
+        </p>
+      )}
+      {vision && !pdf && (
+        <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+          Groq lee la foto de la factura. Un PDF no se envía: saca una foto o usa Excel o CSV.
         </p>
       )}
       {query.error && <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">{query.error}</p>}

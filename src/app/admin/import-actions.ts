@@ -1,10 +1,11 @@
 "use server";
 
 import { refresh, updateTag } from "next/cache";
+import { headers } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminSupabase } from "@/lib/supabase/admin";
-import { AiCallError, aiConfigured, extractPriceLines } from "@/lib/ai/client";
+import { AiCallError, aiConfigured, aiReadsPdf, extractPriceLines } from "@/lib/ai/client";
 import { applyColumnMap, parseCsv, parseXlsx } from "@/lib/import/csv";
 import { detectImport } from "@/lib/import/files";
 import { chooseSuggestion } from "@/lib/import/match";
@@ -15,8 +16,21 @@ function text(value: FormDataEntryValue | null) {
   return String(value ?? "").trim();
 }
 
-function fail(path: string, message: string): never {
-  redirect(`${path}?error=${encodeURIComponent(message)}`);
+async function here(path: string) {
+  const headerStore = await headers();
+  const host = (headerStore.get("x-business-host") || headerStore.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, "");
+  const slug = headerStore.get("x-business-slug");
+  if ((host !== "localhost" && host !== "127.0.0.1") || !slug) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}negocio=${encodeURIComponent(slug)}`;
+}
+
+async function fail(path: string, message: string): Promise<never> {
+  const base = await here(path);
+  redirect(`${base}${base.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
 }
 
 async function closeReservation(reservation: string, units: number) {
@@ -35,7 +49,7 @@ async function closeReservation(reservation: string, units: number) {
 
 async function shop() {
   const session = await requireAdmin();
-  if (session.business.template !== "tienda") redirect("/admin");
+  if (session.business.template !== "tienda") redirect(await here("/admin"));
   return session;
 }
 
@@ -108,17 +122,20 @@ async function enrich(
 export async function startImport(formData: FormData) {
   const { supabase, business, owner } = await shop();
   const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) fail("/admin/importar", "Elige un archivo.");
+  if (!(file instanceof File) || file.size === 0) await fail("/admin/importar", "Elige un archivo.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const detected = detectImport(bytes, file.name);
-  if ("error" in detected) fail("/admin/importar", detected.error);
+  if ("error" in detected) await fail("/admin/importar", detected.error);
 
+  if (detected.kind === "pdf" && aiConfigured() && !aiReadsPdf()) {
+    await fail("/admin/importar", "Groq lee fotos JPG, PNG o WebP. Un PDF no se envía. Saca una foto de la factura o usa Excel.");
+  }
   if ((detected.kind === "image" || detected.kind === "pdf") && !aiConfigured()) {
-    fail("/admin/importar", "La lectura con IA no está configurada. Puedes importar un Excel o un CSV.");
+    await fail("/admin/importar", "La lectura con IA no está configurada. Puedes importar un Excel o un CSV.");
   }
 
   const userId = (await supabase.auth.getUser()).data.user?.id;
-  if (!userId) fail("/admin/importar", "Entra de nuevo al panel.");
+  if (!userId) await fail("/admin/importar", "Entra de nuevo al panel.");
   const id = crypto.randomUUID();
   const extension = detected.kind === "xlsx" ? "xlsx" : detected.kind === "pdf" ? "pdf" : detected.kind === "csv" ? "csv" : "img";
   const path = `${business.id}/imports/${id}.${extension}`;
@@ -130,11 +147,11 @@ export async function startImport(formData: FormData) {
     status: "revisando",
     file_path: path,
   });
-  if (jobError) fail("/admin/importar", "No se pudo abrir la importación.");
+  if (jobError) await fail("/admin/importar", "No se pudo abrir la importación.");
   const { error: uploadError } = await supabase.storage.from("imports").upload(path, bytes, { contentType: detected.mime });
   if (uploadError) {
     await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-    fail("/admin/importar", "No se pudo guardar el archivo.");
+    await fail("/admin/importar", "No se pudo guardar el archivo.");
   }
 
   const { data: settings } = await supabase
@@ -151,10 +168,10 @@ export async function startImport(formData: FormData) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo leer el archivo.";
       await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-      fail("/admin/importar", message);
+      await fail("/admin/importar", message);
     }
     await supabase.from("import_jobs").update({ result: { headers: rows[0] ?? [], rows: rows.slice(0, 8), all: rows } }).eq("id", id);
-    redirect(`/admin/importar/${id}`);
+    redirect(await here(`/admin/importar/${id}`));
   }
 
   let reservation: string | null = null;
@@ -183,13 +200,19 @@ export async function startImport(formData: FormData) {
     if (error instanceof AiCallError) consumed = error.calls;
     failure = error instanceof Error ? error.message : "No se pudo leer el documento.";
   } finally {
-    if (reservation) await closeReservation(reservation, consumed);
+    if (reservation) {
+      try {
+        await closeReservation(reservation, consumed);
+      } catch (error) {
+        if (!failure) failure = error instanceof Error ? error.message : "No se pudo cerrar la lectura.";
+      }
+    }
   }
   if (failure) {
     await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-    fail("/admin/importar", failure);
+    await fail("/admin/importar", failure);
   }
-  redirect(`/admin/importar/${id}`);
+  redirect(await here(`/admin/importar/${id}`));
 }
 
 function toDraft(line: AiLine) {
@@ -210,7 +233,7 @@ export async function mapImportColumns(formData: FormData) {
   const id = text(formData.get("id"));
   const { data: job } = await supabase.from("import_jobs").select("id, result").eq("id", id).eq("business_id", business.id).maybeSingle();
   const all = (job?.result as { all?: string[][] } | null)?.all;
-  if (!all) fail("/admin/importar", "No encontramos esa importación.");
+  if (!all) await fail("/admin/importar", "No encontramos esa importación.");
   const mapping = {
     name: Number(formData.get("name")),
     presentation: Number(formData.get("presentation")),
@@ -219,7 +242,7 @@ export async function mapImportColumns(formData: FormData) {
     stock: Number(formData.get("stock")),
     barcode: Number(formData.get("barcode")),
   };
-  if (!Number.isInteger(mapping.name) || mapping.name < 0) fail(`/admin/importar/${id}`, "Indica cuál columna es el nombre.");
+  if (!Number.isInteger(mapping.name) || mapping.name < 0) await fail(`/admin/importar/${id}`, "Indica cuál columna es el nombre.");
   const mapped = applyColumnMap(all, mapping);
   const { data: settings } = await supabase.from("business_settings").select("sale_margin_percent").eq("business_id", business.id).maybeSingle();
   const lineas = await enrich(
@@ -240,7 +263,7 @@ export async function mapImportColumns(formData: FormData) {
   );
   await supabase.from("import_jobs").update({ result: { lineas } }).eq("id", id).eq("business_id", business.id);
   refresh();
-  redirect(`/admin/importar/${id}`);
+  redirect(await here(`/admin/importar/${id}`));
 }
 
 export async function confirmImport(formData: FormData) {
@@ -261,8 +284,10 @@ export async function confirmImport(formData: FormData) {
   try {
     lines = JSON.parse(text(formData.get("lines")));
   } catch {
-    fail(`/admin/importar/${id}`, "Revisa la tabla antes de guardar.");
+    await fail(`/admin/importar/${id}`, "Revisa la tabla antes de guardar.");
   }
+  const whole = (value: number | null | undefined) =>
+    value == null || !Number.isFinite(value) ? null : Math.round(value);
   const payload = lines.map((line) => ({
     action: line.action,
     name: line.name,
@@ -270,10 +295,10 @@ export async function confirmImport(formData: FormData) {
     master_product_id: line.master_product_id || null,
     product_id: line.product_id || null,
     category_id: line.category_id || null,
-    price: line.price,
-    quantity: line.quantity ?? 0,
+    price: whole(line.price),
+    quantity: Math.max(0, whole(line.quantity) ?? 0),
     barcode: line.barcode || "",
-    ...(owner ? { cost: line.cost ?? null } : {}),
+    ...(owner ? { cost: whole(line.cost) } : {}),
   }));
   const { error } = await supabase.rpc("confirm_catalog_import", {
     p_business_id: business.id,
@@ -282,10 +307,10 @@ export async function confirmImport(formData: FormData) {
   if (error) {
     const message = error.message.replace(/^ERROR:\s*/i, "");
     console.error(error.message);
-    fail(`/admin/importar/${id}`, message || "No se guardó ninguna línea.");
+    await fail(`/admin/importar/${id}`, message || "No se guardó ninguna línea.");
   }
   await supabase.from("import_jobs").update({ status: "confirmado" }).eq("id", id).eq("business_id", business.id);
   updateTag(`catalog:${business.slug}`);
   refresh();
-  redirect("/admin/importar?ok=1");
+  redirect(await here("/admin/importar?ok=1"));
 }

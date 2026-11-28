@@ -2,7 +2,7 @@
 -- Instalación nueva, en este orden: schema.sql, grants.sql, seed.sql.
 -- Si la base ya existe, no corras este archivo.
 -- Una tienda de un solo negocio: 005, luego 006, 007, 008 y 009.
--- Una base que ya tiene 010: solo migrations/011_limite_ia.sql.
+-- Una base que ya tiene 011: solo migrations/012_lectura_groq.sql.
 -- pg_trgm: si CREATE EXTENSION falla en Supabase, actívala en Database → Extensions.
 
 create extension if not exists pgcrypto;

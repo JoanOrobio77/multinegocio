@@ -164,7 +164,7 @@ async function saveProductPhoto(
     ["jpg", "png", "webp"].filter((item) => item !== ext).map((item) => `${businessId}/${productId}.${item}`),
   );
   const { data } = supabase.storage.from("products").getPublicUrl(path);
-  return { ok: true, url: `${data.publicUrl}?v=${Date.now()}` };
+  return { ok: true, url: `${data.publicUrl}?v=${file.size}-${file.lastModified || 0}` };
 }
 
 type NewProductInput =

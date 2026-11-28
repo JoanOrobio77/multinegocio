@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { connection } from "next/server";
 import { AdminNav } from "@/components/admin-nav";
 import { StoreBrand } from "@/components/store-brand";
 import { requireAdmin } from "@/lib/auth";
@@ -13,6 +14,7 @@ export default function PanelLayout({ children }: LayoutProps<"/admin">) {
 }
 
 async function PanelShell({ children }: { children: ReactNode }) {
+  await connection();
   const { business, owner } = await requireAdmin();
   return (
     <>

@@ -1,5 +1,6 @@
 import { cache } from "react";
 import { headers } from "next/headers";
+import { connection } from "next/server";
 import { notFound, redirect } from "next/navigation";
 import { isPlatformConsoleHost } from "./platform";
 import { createServerSupabase } from "./supabase/server";
@@ -8,6 +9,7 @@ import { resolveRequest } from "./store";
 // El proxy solo revisa la sesión. Cada página y acción confirma que la cuenta
 // pertenece al negocio de esta dirección.
 export const requireAdmin = cache(async () => {
+  await connection();
   const supabase = await createServerSupabase();
   const { data: userData } = await supabase.auth.getUser();
   if (!userData.user) redirect("/admin/login");
@@ -30,6 +32,7 @@ export async function requireOwner() {
 
 // El proxy solo mira el dominio y la sesión. Cada página y acción vuelve a comprobarlo.
 export const requirePlatformAdmin = cache(async () => {
+  await connection();
   const headerStore = await headers();
   const host = headerStore.get("x-business-host") || headerStore.get("x-forwarded-host") || headerStore.get("host");
   if (!isPlatformConsoleHost(host)) notFound();

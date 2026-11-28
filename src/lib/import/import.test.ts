@@ -130,6 +130,9 @@ test("empareja, sugiere el precio con margen y redondea a 100", () => {
   assert.equal(suggestSalePrice(48000, 30), 62400);
   assert.equal(suggestSalePrice(1050, 30), 1400);
   assert.equal(suggestSalePrice(333, 30), 400);
+  assert.equal(suggestSalePrice(21, 30), 27);
+  assert.equal(suggestSalePrice(3, 30), 4);
+  assert.equal(suggestSalePrice(0, 30), 0);
   assert.equal(lowConfidence(0.22, 0.82), true);
   assert.equal(lowConfidence(0.91, 0.82), false);
 });

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { confirmImport } from "@/app/admin/import-actions";
 import { lowConfidence } from "@/lib/import/match";
+import { suggestSalePrice } from "@/lib/import/price";
 
 export type ReviewLine = {
   nombre: string;
@@ -27,6 +28,11 @@ const ACTIONS = [
   ["omitir", "Omitir"],
 ] as const;
 
+function readyAction(action: ReviewLine["action"], hasCatalog: boolean, productId: string | null) {
+  if (action === "vincular" && !hasCatalog) return productId ? "actualizar" : "crear";
+  return action;
+}
+
 export function ImportReview({
   jobId,
   lines,
@@ -42,6 +48,8 @@ export function ImportReview({
 }) {
   const [rows, setRows] = useState(lines);
   const [error, setError] = useState<string | null>(null);
+  const hasCatalog = masters.length > 0;
+  const actions = hasCatalog ? ACTIONS : ACTIONS.filter(([value]) => value !== "vincular");
 
   function update(index: number, patch: Partial<ReviewLine>) {
     setRows((current) => current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)));
@@ -53,30 +61,35 @@ export function ImportReview({
       onSubmit={(event) => {
         const data = new FormData(event.currentTarget);
         const payload = rows.map((row, index) => ({
-          action: row.action,
+          action: readyAction(row.action, hasCatalog, row.product_id),
           name: row.nombre,
           presentation: row.presentacion,
           master_product_id: String(data.get(`master-${index}`) || ""),
           product_id: row.product_id,
           category_id: Number(data.get(`category-${index}`) || 0),
-          price: Number(data.get(`price-${index}`) || 0),
-          quantity: Number(data.get(`qty-${index}`) || 0),
+          price: Math.round(Number(data.get(`price-${index}`) || 0)),
+          quantity: Math.round(Number(data.get(`qty-${index}`) || 0)),
           barcode: row.codigo_barras,
-          ...(owner ? { cost: Number(data.get(`cost-${index}`) || 0) } : {}),
+          ...(owner ? { cost: Math.round(Number(data.get(`cost-${index}`) || 0)) } : {}),
         }));
-        const invalid = payload.some(
-          (line) =>
-            line.action !== "omitir" &&
-            (!line.name.trim() ||
-              line.price <= 0 ||
-              (line.action === "vincular" && !line.master_product_id) ||
-              ((line.action === "crear" || line.action === "vincular") && !line.category_id)),
-        );
-        if (invalid) {
+        const problems: string[] = [];
+        for (const line of payload) {
+          if (line.action === "omitir") continue;
+          if (!line.name.trim()) problems.push("Hay una fila sin nombre.");
+          if (!(line.price > 0)) problems.push(`${line.name || "Una fila"}: escribe el precio de venta.`);
+          if (line.action === "vincular" && !line.master_product_id) {
+            problems.push(`${line.name}: Vincular pide un producto en Sugerencia. Si dice Sin catálogo, elige Crear nuevo.`);
+          }
+          if ((line.action === "crear" || line.action === "vincular") && !line.category_id) {
+            problems.push(`${line.name}: elige la categoría.`);
+          }
+        }
+        if (problems.length > 0) {
           event.preventDefault();
-          setError("Revisa nombre, precio, categoría y la acción de cada línea. Nada se guardó.");
+          setError(`${problems.slice(0, 3).join(" ")} Nada se guardó.`);
           return;
         }
+        setError(null);
         const hidden = event.currentTarget.elements.namedItem("lines");
         if (hidden instanceof HTMLInputElement) hidden.value = JSON.stringify(payload);
       }}
@@ -84,6 +97,11 @@ export function ImportReview({
       <input type="hidden" name="id" value={jobId} />
       <input type="hidden" name="lines" />
       <p className="text-sm text-slate-600">Las filas amarillas tienen baja confianza. Confirma antes de guardar.</p>
+      {!hasCatalog && (
+        <p className="mt-2 text-sm text-slate-600">
+          El catálogo compartido no tiene productos publicados. Crear nuevo lo agrega solo a esta tienda. Actualizar existente cambia uno que ya está.
+        </p>
+      )}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[860px] text-left text-sm">
           <thead>
@@ -100,6 +118,7 @@ export function ImportReview({
           <tbody>
             {rows.map((row, index) => {
               const warn = lowConfidence(row.confianza, row.score);
+              const action = readyAction(row.action, hasCatalog, row.product_id);
               return (
                 <tr key={`${row.nombre}-${index}`} className={warn ? "bg-amber-100" : undefined}>
                   <td className="p-2">
@@ -126,11 +145,11 @@ export function ImportReview({
                   </td>
                   <td className="p-2">
                     <select
-                      value={row.action}
+                      value={action}
                       onChange={(event) => update(index, { action: event.target.value as ReviewLine["action"] })}
                       className="rounded-lg border border-black/10 px-2 py-1"
                     >
-                      {ACTIONS.map(([value, label]) => (
+                      {actions.map(([value, label]) => (
                         <option key={value} value={value}>
                           {label}
                         </option>
@@ -138,7 +157,7 @@ export function ImportReview({
                     </select>
                   </td>
                   <td className="p-2">
-                    <select name={`category-${index}`} className="rounded-lg border border-black/10 px-2 py-1" disabled={row.action === "actualizar" || row.action === "omitir"}>
+                    <select name={`category-${index}`} className="rounded-lg border border-black/10 px-2 py-1" disabled={action === "actualizar" || action === "omitir"}>
                       <option value="">Categoría</option>
                       {categories.map((category) => (
                         <option key={category.id} value={category.id}>
@@ -148,7 +167,13 @@ export function ImportReview({
                     </select>
                   </td>
                   <td className="p-2">
-                    <input name={`price-${index}`} type="number" min={0} defaultValue={row.precio_unitario ?? ""} className="w-24 rounded-lg border border-black/10 px-2 py-1" />
+                    <input
+                      name={`price-${index}`}
+                      type="number"
+                      min={0}
+                      defaultValue={row.precio_unitario ?? (row.costo && row.costo > 0 ? suggestSalePrice(row.costo) : "")}
+                      className="w-24 rounded-lg border border-black/10 px-2 py-1"
+                    />
                   </td>
                   {owner && (
                     <td className="p-2">

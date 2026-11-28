@@ -133,6 +133,7 @@ grant execute on function reserve_ai_read(uuid, int) to authenticated;
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant select on ai_usage to service_role;
     grant execute on function settle_ai_read(uuid, int), release_ai_read(uuid) to service_role;
   end if;
 end $$;
