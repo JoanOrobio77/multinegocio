@@ -1,5 +1,6 @@
 import "server-only";
 
+import { groqBusyMessage } from "./busy";
 import { prepareAiImage } from "../import/image";
 import { acceptAiDocument, type AiDocument } from "../import/schema";
 import { PRICE_LIST_PROMPT } from "./prompt";
@@ -74,6 +75,10 @@ function unsupported() {
 async function readText(response: Response, label: string) {
   if (!response.ok) {
     console.error(label, response.status);
+    if (label === "groq") {
+      const busy = groqBusyMessage(response.status, response.headers.get("retry-after"));
+      if (busy) throw new Error(busy);
+    }
     throw new Error("No se pudo leer el documento. Intenta de nuevo.");
   }
   return response.json();
@@ -206,8 +211,9 @@ export async function extractPriceLines(file: { bytes: Uint8Array; mime: string 
         if (prepared.mime === "application/pdf") {
           throw new Error("Groq lee fotos JPG, PNG o WebP. Un PDF no se envía. Saca una foto de la factura o usa Excel.");
         }
+        const text = await groq(key, model, prepared, prompt);
         calls += 1;
-        return groq(key, model, prepared, prompt);
+        return text;
       }
       if (provider === "openai") {
         calls += 1;
