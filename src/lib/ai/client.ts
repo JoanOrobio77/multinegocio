@@ -5,6 +5,36 @@ import { PRICE_LIST_PROMPT } from "./prompt";
 
 const GROQ_MODEL = "qwen/qwen3.8-27b";
 
+const nullableString = { type: ["string", "null"] };
+const nullableInteger = { type: ["integer", "null"] };
+
+const PRICE_LINES_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["lineas"],
+  properties: {
+    lineas: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["nombre", "presentacion", "cantidad", "precio_unitario", "tipo_precio", "codigo_barras", "confianza"],
+        properties: {
+          nombre: { type: "string" },
+          presentacion: nullableString,
+          cantidad: nullableInteger,
+          precio_unitario: nullableInteger,
+          tipo_precio: {
+            anyOf: [{ type: "string", enum: ["compra", "venta"] }, { type: "null" }],
+          },
+          codigo_barras: nullableString,
+          confianza: { type: "number", minimum: 0, maximum: 1 },
+        },
+      },
+    },
+  },
+};
+
 function aiChoice() {
   const provider = process.env.AI_PROVIDER;
   if (provider === "openai" || provider === "anthropic") {
@@ -110,7 +140,11 @@ async function groq(key: string, model: string, file: { bytes: Uint8Array; mime:
         model,
         temperature: 0.2,
         max_completion_tokens: 4096,
-        response_format: { type: "json_object" },
+        reasoning_format: "hidden",
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "factura_lineas", strict: true, schema: PRICE_LINES_SCHEMA },
+        },
         messages: [
           { role: "system", content: prompt },
           {
@@ -125,11 +159,10 @@ async function groq(key: string, model: string, file: { bytes: Uint8Array; mime:
     }),
     "groq",
   );
-  const message = payload.choices?.[0]?.message;
-  const text = message?.content || message?.reasoning || payload;
-  if (typeof text !== "string") return text;
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  return (fenced?.[1] ?? text).trim();
+  const content = payload.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) return "";
+  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/);
+  return (fenced?.[1] ?? content).trim();
 }
 
 async function anthropic(key: string, model: string, file: { bytes: Uint8Array; mime: string }, prompt: string) {
