@@ -3,7 +3,8 @@ import test from "node:test";
 import * as XLSX from "xlsx";
 import { applyColumnMap, parseCsv, parseXlsx } from "./csv";
 import { detectImport } from "./files";
-import { chooseSuggestion, lowConfidence } from "./match";
+import { PRICE_LIST_PROMPT } from "../ai/prompt";
+import { chooseSuggestion, linkedProductName, lowConfidence } from "./match";
 import { applyPriceChoice, documentAmount, priceKindNotice, sellsAtOrBelowCost, suggestSalePrice } from "./price";
 import { acceptAiDocument, parseAiDocument } from "./schema";
 
@@ -158,4 +159,12 @@ test("la elección del usuario manda sobre el tipo de precio de la IA", () => {
   assert.equal(sellsAtOrBelowCost(100, 100), true);
   assert.equal(sellsAtOrBelowCost(101, 100), false);
   assert.equal(sellsAtOrBelowCost(100, null), false);
+});
+
+test("una línea vinculada guarda el nombre del catálogo y el prompt conserva la eñe", () => {
+  assert.equal(linkedProductName("vincular", "AGTE ANTIQUENO", null, "Aguardiente Antioqueño"), "Aguardiente Antioqueño");
+  assert.equal(linkedProductName("actualizar", "HIELO BOLSA", "Hielo bolsa 2 kg", "Hielo"), "Hielo bolsa 2 kg");
+  assert.equal(linkedProductName("crear", "TEQUILA JOSE CUERVO", null, "Tequila"), "TEQUILA JOSE CUERVO");
+  assert.match(PRICE_LIST_PROMPT, /tildes/);
+  assert.match(PRICE_LIST_PROMPT, /ñ/);
 });

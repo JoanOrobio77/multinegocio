@@ -10,6 +10,17 @@ export function chooseSuggestion(existing: { id: string; name: string } | null, 
   return { action: "crear" as const, masterId: null, productId: null };
 }
 
+export function linkedProductName(
+  action: "crear" | "vincular" | "actualizar" | "omitir",
+  readName: string,
+  productName: string | null,
+  masterName: string | null,
+) {
+  if (action === "actualizar" && productName) return productName;
+  if (action === "vincular" && masterName) return masterName;
+  return readName;
+}
+
 export function lowConfidence(aiConfidence: number | null, matchScore: number | null) {
   return (aiConfidence !== null && aiConfidence < 0.6) || (matchScore !== null && matchScore < 0.4);
 }

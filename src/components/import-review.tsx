@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { confirmImport } from "@/app/admin/import-actions";
-import { lowConfidence } from "@/lib/import/match";
+import { linkedProductName, lowConfidence } from "@/lib/import/match";
 import { sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 
 export type ReviewLine = {
@@ -64,19 +64,23 @@ export function ImportReview({
       action={confirmImport}
       onSubmit={(event) => {
         const data = new FormData(event.currentTarget);
-        const payload = rows.map((row, index) => ({
-          action: readyAction(row.action, hasCatalog, row.product_id),
-          name: row.nombre,
-          presentation: row.presentacion,
-          master_product_id: String(data.get(`master-${index}`) || ""),
-          product_id: row.product_id,
-          category_id: Number(data.get(`category-${index}`) || 0),
-          price: Math.round(Number(data.get(`price-${index}`) || 0)),
-          quantity: Math.round(Number(data.get(`qty-${index}`) || 0)),
-          barcode: row.codigo_barras,
-          confirmed: row.confirmado === true,
-          ...(owner ? { cost: Math.round(Number(data.get(`cost-${index}`) || 0)) } : {}),
-        }));
+        const payload = rows.map((row, index) => {
+          const action = readyAction(row.action, hasCatalog, row.product_id);
+          const master = masters.find((item) => item.id === String(data.get(`master-${index}`) || ""));
+          return {
+            action,
+            name: linkedProductName(action, row.nombre, row.product_name, master?.name ?? row.master_name),
+            presentation: row.presentacion,
+            master_product_id: String(data.get(`master-${index}`) || ""),
+            product_id: row.product_id,
+            category_id: Number(data.get(`category-${index}`) || 0),
+            price: Math.round(Number(data.get(`price-${index}`) || 0)),
+            quantity: Math.round(Number(data.get(`qty-${index}`) || 0)),
+            barcode: row.codigo_barras,
+            confirmed: row.confirmado === true,
+            ...(owner ? { cost: Math.round(Number(data.get(`cost-${index}`) || 0)) } : {}),
+          };
+        });
         const problems: string[] = [];
         for (const line of payload) {
           if (line.action === "omitir") continue;
@@ -130,13 +134,17 @@ export function ImportReview({
               const action = readyAction(row.action, hasCatalog, row.product_id);
               const price = Number(row.precio_unitario ?? 0);
               const below = owner && sellsAtOrBelowCost(price, row.costo);
+              const masterName = masters.find((item) => item.id === row.master_product_id)?.name ?? row.master_name;
+              const shownName = linkedProductName(action, row.nombre, row.product_name, masterName);
+              const nameLocked = shownName !== row.nombre;
               return (
                 <tr key={`${row.nombre}-${index}`} className={below ? "bg-red-100" : warn ? "bg-amber-100" : undefined}>
                   <td className="p-2">
                     <input
-                      value={row.nombre}
+                      value={shownName}
+                      readOnly={nameLocked}
                       onChange={(event) => update(index, { nombre: event.target.value })}
-                      className="w-full rounded-lg border border-black/10 px-2 py-1"
+                      className="w-full rounded-lg border border-black/10 px-2 py-1 read-only:bg-slate-50"
                     />
                     <p className="mt-1 text-xs text-slate-500">
                       {row.presentacion || "Sin presentación"}
@@ -145,7 +153,15 @@ export function ImportReview({
                     </p>
                   </td>
                   <td className="p-2">
-                    <select name={`master-${index}`} defaultValue={row.master_product_id ?? ""} className="max-w-52 rounded-lg border border-black/10 px-2 py-1">
+                    <select
+                      name={`master-${index}`}
+                      value={row.master_product_id ?? ""}
+                      onChange={(event) => {
+                        const master = masters.find((item) => item.id === event.target.value);
+                        update(index, { master_product_id: event.target.value || null, master_name: master?.name ?? null });
+                      }}
+                      className="max-w-52 rounded-lg border border-black/10 px-2 py-1"
+                    >
                       <option value="">Sin catálogo</option>
                       {masters.map((master) => (
                         <option key={master.id} value={master.id}>

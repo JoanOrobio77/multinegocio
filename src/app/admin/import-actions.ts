@@ -8,7 +8,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { AiCallError, aiConfigured, aiReadsPdf, extractPriceLines } from "@/lib/ai/client";
 import { applyColumnMap, parseCsv, parseXlsx } from "@/lib/import/csv";
 import { detectImport } from "@/lib/import/files";
-import { chooseSuggestion } from "@/lib/import/match";
+import { chooseSuggestion, linkedProductName } from "@/lib/import/match";
 import { applyPriceChoice, documentAmount, sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 import type { AiLine } from "@/lib/import/schema";
 
@@ -309,9 +309,26 @@ export async function confirmImport(formData: FormData) {
       }
     }
   }
+  const productIds = [...new Set(lines.flatMap((line) => (line.action === "actualizar" && line.product_id ? [line.product_id] : [])))];
+  const masterIds = [...new Set(lines.flatMap((line) => (line.action === "vincular" && line.master_product_id ? [line.master_product_id] : [])))];
+  const [{ data: storeProducts }, { data: masterProducts }] = await Promise.all([
+    productIds.length
+      ? supabase.from("products").select("id, name").eq("business_id", business.id).in("id", productIds)
+      : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+    masterIds.length
+      ? supabase.from("master_products").select("id, name").in("id", masterIds)
+      : Promise.resolve({ data: [] as { id: string; name: string }[] }),
+  ]);
+  const productNames = new Map((storeProducts ?? []).map((item) => [item.id, item.name]));
+  const masterNames = new Map((masterProducts ?? []).map((item) => [item.id, item.name]));
   const payload = lines.map((line) => ({
     action: line.action,
-    name: line.name,
+    name: linkedProductName(
+      line.action === "vincular" || line.action === "actualizar" || line.action === "omitir" ? line.action : "crear",
+      line.name,
+      line.product_id ? productNames.get(line.product_id) ?? null : null,
+      line.master_product_id ? masterNames.get(line.master_product_id) ?? null : null,
+    ),
     presentation: line.presentation ?? "",
     master_product_id: line.master_product_id || null,
     product_id: line.product_id || null,
