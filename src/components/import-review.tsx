@@ -21,6 +21,7 @@ export type ReviewLine = {
   product_id: string | null;
   product_name: string | null;
   action: "crear" | "vincular" | "actualizar" | "omitir";
+  etiqueta?: string | null;
 };
 
 const ACTIONS = [
@@ -78,6 +79,8 @@ export function ImportReview({
             quantity: Math.round(Number(data.get(`qty-${index}`) || 0)),
             barcode: row.codigo_barras,
             confirmed: row.confirmado === true,
+            source_name: row.nombre,
+            source_presentation: row.presentacion,
             ...(owner ? { cost: Math.round(Number(data.get(`cost-${index}`) || 0)) } : {}),
           };
         });
@@ -130,7 +133,7 @@ export function ImportReview({
           </thead>
           <tbody>
             {rows.map((row, index) => {
-              const warn = lowConfidence(row.confianza, row.score);
+              const warn = !row.etiqueta && lowConfidence(row.confianza, row.score);
               const action = readyAction(row.action, hasCatalog, row.product_id);
               const price = Number(row.precio_unitario ?? 0);
               const below = owner && sellsAtOrBelowCost(price, row.costo);
@@ -147,6 +150,7 @@ export function ImportReview({
                       className="w-full rounded-lg border border-black/10 px-2 py-1 read-only:bg-slate-50"
                     />
                     <p className="mt-1 text-xs text-slate-500">
+                      {row.etiqueta ? `${row.etiqueta} · ` : ""}
                       {row.presentacion || "Sin presentación"}
                       {row.score !== null ? ` · parecido ${Math.round(row.score * 100)}%` : ""}
                       {row.product_name ? ` · ya está: ${row.product_name}` : ""}

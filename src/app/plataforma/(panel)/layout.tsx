@@ -31,6 +31,9 @@ async function Shell({ children }: { children: ReactNode }) {
             <Link href="/plataforma/catalogo" className="rounded-full bg-white px-4 py-2 text-sm font-semibold ring-1 ring-black/10">
               Catálogo
             </Link>
+            <Link href="/plataforma/equivalencias" className="rounded-full bg-white px-4 py-2 text-sm font-semibold ring-1 ring-black/10">
+              Equivalencias
+            </Link>
             <form action={platformSignOut}>
               <button className="rounded-full bg-white px-4 py-2 text-sm font-semibold ring-1 ring-black/10">Salir</button>
             </form>

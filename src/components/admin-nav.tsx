@@ -28,7 +28,10 @@ const AGENDA_LINKS = [
 export function AdminNav({ owner, template }: { owner: boolean; template: "tienda" | "agenda" }) {
   const pathname = usePathname();
   const source = template === "agenda" ? AGENDA_LINKS : STORE_LINKS;
-  const links = owner ? source : source.filter((link) => link.href !== "/admin/reportes");
+  const links = [
+    ...(owner ? source : source.filter((link) => link.href !== "/admin/reportes")),
+    ...(owner && template === "tienda" ? [{ href: "/admin/equivalencias", label: "Equivalencias" }] : []),
+  ];
 
   return (
     <nav className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">

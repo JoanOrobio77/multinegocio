@@ -8,7 +8,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { AiCallError, aiConfigured, aiReadsPdf, extractPriceLines } from "@/lib/ai/client";
 import { applyColumnMap, parseCsv, parseXlsx } from "@/lib/import/csv";
 import { detectImport } from "@/lib/import/files";
-import { chooseSuggestion, linkedProductName } from "@/lib/import/match";
+import { chooseImportMatch, linkedProductName } from "@/lib/import/match";
 import { applyPriceChoice, documentAmount, sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 import type { AiLine } from "@/lib/import/schema";
 
@@ -73,19 +73,24 @@ type DraftLine = {
   product_id: string | null;
   product_name: string | null;
   action: "crear" | "vincular" | "actualizar" | "omitir";
+  etiqueta: string | null;
 };
 
 async function enrich(
   supabase: Awaited<ReturnType<typeof shop>>["supabase"],
   businessId: string,
-  lines: Omit<DraftLine, "master_product_id" | "master_name" | "score" | "product_id" | "product_name" | "action">[],
+  lines: Omit<DraftLine, "master_product_id" | "master_name" | "score" | "product_id" | "product_name" | "action" | "etiqueta">[],
   owner: boolean,
   margin: number,
   chosen: PriceKind,
 ) {
   const { data } = await supabase.rpc("match_catalog_lines", {
     p_business_id: businessId,
-    p_lines: lines.map((line) => ({ nombre: line.nombre, codigo_barras: line.codigo_barras })),
+    p_lines: lines.map((line) => ({
+      nombre: line.nombre,
+      presentacion: line.presentacion,
+      codigo_barras: line.codigo_barras,
+    })),
   });
   const matches = (data ?? []) as {
     idx: number;
@@ -94,15 +99,33 @@ async function enrich(
     score: number | null;
     product_id: string | null;
     product_name: string | null;
+    alias_product_id: string | null;
+    alias_product_name: string | null;
+    alias_master_id: string | null;
+    alias_master_name: string | null;
+    alias_store_product_id: string | null;
+    alias_store_product_name: string | null;
   }[];
   return lines.map((line, index) => {
     const match = matches.find((item) => item.idx === index);
-    const suggestion = chooseSuggestion(
-      match?.product_id ? { id: match.product_id, name: match.product_name ?? "" } : null,
-      match?.master_product_id
+    const suggestion = chooseImportMatch({
+      learnedBusiness: match?.alias_product_id
+        ? { id: match.alias_product_id, name: match.alias_product_name ?? "" }
+        : null,
+      learnedGlobal: match?.alias_master_id
+        ? {
+            id: match.alias_master_id,
+            name: match.alias_master_name ?? "",
+            storeProduct: match.alias_store_product_id
+              ? { id: match.alias_store_product_id, name: match.alias_store_product_name ?? "" }
+              : null,
+          }
+        : null,
+      existing: match?.product_id ? { id: match.product_id, name: match.product_name ?? "" } : null,
+      master: match?.master_product_id
         ? { id: match.master_product_id, name: match.master_name ?? "", score: Number(match.score ?? 0) }
         : null,
-    );
+    });
     const priced = applyPriceChoice({ value: line.precio_unitario, chosen, owner, margin });
     const stored: DraftLine = {
       ...line,
@@ -111,11 +134,13 @@ async function enrich(
       precio_unitario: priced.precio_unitario,
       costo: priced.costo,
       master_product_id: suggestion.masterId,
-      master_name: match?.master_name ?? null,
-      score: match?.score === null || match?.score === undefined ? null : Number(match.score),
+      master_name: suggestion.masterName,
+      score: suggestion.score,
       product_id: suggestion.productId,
-      product_name: match?.product_name ?? null,
+      product_name: suggestion.productName,
       action: suggestion.action,
+      etiqueta: suggestion.label,
+      confianza: suggestion.label ? 1 : line.confianza,
     };
     return stored;
   });
@@ -291,6 +316,8 @@ export async function confirmImport(formData: FormData) {
     quantity?: number;
     barcode?: string | null;
     confirmed?: boolean;
+    source_name?: string | null;
+    source_presentation?: string | null;
   }[];
   try {
     lines = JSON.parse(text(formData.get("lines")));
@@ -336,6 +363,8 @@ export async function confirmImport(formData: FormData) {
     price: whole(line.price),
     quantity: Math.max(0, whole(line.quantity) ?? 0),
     barcode: line.barcode || "",
+    source_name: line.source_name || line.name,
+    source_presentation: line.source_presentation || line.presentation || "",
     ...(owner ? { cost: whole(line.cost) } : {}),
   }));
   const { error } = await supabase.rpc("confirm_catalog_import", {

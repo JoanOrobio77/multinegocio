@@ -1348,5 +1348,236 @@ begin
   if n <> 0 then raise exception 'FALLO: un miembro vio una reserva pendiente'; end if;
 end $$;
 
+reset role;
+
+insert into master_products (id, name, brand, kind, presentation, draft, active)
+values ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'Aguardiente Prueba', 'Prueba', 'aguardiente', '750 ml', false, true);
+
+insert into businesses (id, slug, name, status) values
+  ('44444444-4444-4444-4444-444444444444', 'estanco-d', 'Estanco D', 'active'),
+  ('55555555-5555-5555-5555-555555555555', 'estanco-e', 'Estanco E', 'active');
+insert into business_settings (business_id) values
+  ('44444444-4444-4444-4444-444444444444'),
+  ('55555555-5555-5555-5555-555555555555');
+insert into business_members (business_id, user_id, role) values
+  ('44444444-4444-4444-4444-444444444444', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner'),
+  ('55555555-5555-5555-5555-555555555555', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner');
+insert into categories (business_id, name, slug) values
+  ('44444444-4444-4444-4444-444444444444', 'General D', 'general-d'),
+  ('55555555-5555-5555-5555-555555555555', 'General E', 'general-e');
+insert into products (id, business_id, category_id, name, price, stock, kind)
+select 'dddddddd-4444-4444-4444-444444444444', '44444444-4444-4444-4444-444444444444', c.id, 'Producto D', 1000, 1, 'product'
+from categories c where c.business_id = '44444444-4444-4444-4444-444444444444';
+insert into products (id, business_id, category_id, name, price, stock, kind)
+select 'eeeeeeee-5555-5555-5555-555555555555', '55555555-5555-5555-5555-555555555555', c.id, 'Producto E', 1000, 1, 'product'
+from categories c where c.business_id = '55555555-5555-5555-5555-555555555555';
+
+do $$
+begin
+  if normalize_import_text('AGTE ANTIOQUEÑO 750ML') is distinct from 'agte antioqueno 750 ml'
+     or normalize_import_text('agte antioqueno 750 ml') is distinct from 'agte antioqueno 750 ml'
+     or normalize_import_text('AGTE. ANTIOQUEÑO 750 Ml') is distinct from 'agte antioqueno 750 ml' then
+    raise exception 'FALLO: la normalización SQL no unifica las tres formas';
+  end if;
+  if import_alias_key('AGTE ANTIOQUEÑO 750ML', '750 ML') is distinct from 'agte antioqueno 750 ml' then
+    raise exception 'FALLO: la clave no ignora la presentación repetida';
+  end if;
+  if normalize_import_text('Hielo 2 KG') is distinct from 'hielo 2 kg' then
+    raise exception 'FALLO: KG no quedó en kg';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', true);
+set local role authenticated;
+
+do $$
+begin
+  insert into import_aliases_business (business_id, clave, ejemplo, product_id)
+  values ('11111111-1111-1111-1111-111111111111', 'intrusa', 'Intrusa', 'aaaaaaaa-1111-1111-1111-111111111111');
+  raise exception 'FALLO: un miembro escribió una equivalencia del negocio';
+exception
+  when insufficient_privilege then null;
+  when others then
+    if sqlerrm like 'FALLO:%' then raise; end if;
+    if sqlerrm not like '%permission denied%' and sqlerrm not like '%row-level security%' then
+      raise exception 'FALLO inesperado al escribir equivalencia del negocio: %', sqlerrm;
+    end if;
+end $$;
+
+do $$
+begin
+  insert into import_aliases_global (clave, master_product_id)
+  values ('intrusa', 'dddddddd-dddd-dddd-dddd-dddddddddddd');
+  raise exception 'FALLO: un miembro escribió una equivalencia global';
+exception
+  when insufficient_privilege then null;
+  when others then
+    if sqlerrm like 'FALLO:%' then raise; end if;
+    if sqlerrm not like '%permission denied%' and sqlerrm not like '%row-level security%' then
+      raise exception 'FALLO inesperado al escribir equivalencia global: %', sqlerrm;
+    end if;
+end $$;
+
+do $$
+declare
+  v_line jsonb := jsonb_build_array(jsonb_build_object(
+    'action', 'actualizar',
+    'name', 'Producto A',
+    'product_id', 'aaaaaaaa-1111-1111-1111-111111111111',
+    'master_product_id', 'dddddddd-dddd-dddd-dddd-dddddddddddd',
+    'price', 1000,
+    'quantity', 0,
+    'source_name', 'AGTE ANTIQ SIN AZUCAR 750ML',
+    'source_presentation', ''
+  ));
+  n int;
+begin
+  perform confirm_catalog_import('11111111-1111-1111-1111-111111111111', v_line);
+  perform confirm_catalog_import('11111111-1111-1111-1111-111111111111', v_line);
+  perform confirm_catalog_import('11111111-1111-1111-1111-111111111111', v_line);
+  select count(*) into n from import_aliases_global;
+  if n <> 0 then raise exception 'FALLO: un miembro leyó equivalencias globales'; end if;
+end $$;
+
+reset role;
+
+do $$
+declare
+  n int;
+  v_estado text;
+begin
+  select confirmaciones, estado into n, v_estado
+  from import_aliases_global where clave = 'agte antiq sin azucar 750 ml';
+  if n is distinct from 1 then
+    raise exception 'FALLO: el mismo negocio contó más de una vez (%).', n;
+  end if;
+  if v_estado is distinct from 'propuesta' then
+    raise exception 'FALLO: una sola confirmación activó la equivalencia global';
+  end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', true);
+set local role authenticated;
+
+do $$
+begin
+  perform confirm_catalog_import('44444444-4444-4444-4444-444444444444', jsonb_build_array(jsonb_build_object(
+    'action', 'actualizar', 'name', 'Producto D', 'product_id', 'dddddddd-4444-4444-4444-444444444444',
+    'master_product_id', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'price', 1000, 'quantity', 0,
+    'source_name', 'AGTE ANTIQ SIN AZUCAR 750ML'
+  )));
+end $$;
+
+reset role;
+
+do $$
+begin
+  if (select estado from import_aliases_global where clave = 'agte antiq sin azucar 750 ml') is distinct from 'propuesta' then
+    raise exception 'FALLO: dos negocios activaron la equivalencia global';
+  end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', true);
+set local role authenticated;
+
+do $$
+declare
+  n int;
+  v_alias uuid;
+  v_master uuid;
+begin
+  select count(*) into n from import_aliases_business where business_id = '11111111-1111-1111-1111-111111111111';
+  if n <> 0 then raise exception 'FALLO: B vio equivalencias de A'; end if;
+  select alias_product_id, alias_master_id into v_alias, v_master
+  from match_catalog_lines(
+    '22222222-2222-2222-2222-222222222222',
+    jsonb_build_array(jsonb_build_object('nombre', 'AGTE ANTIQ SIN AZUCAR 750ML', 'presentacion', ''))
+  );
+  if v_alias is not null then raise exception 'FALLO: B usó la equivalencia de A'; end if;
+  if v_master is not null then raise exception 'FALLO: dos confirmaciones afectaron a un tercero'; end if;
+  select count(*) into n from match_catalog_lines(
+    '11111111-1111-1111-1111-111111111111',
+    jsonb_build_array(jsonb_build_object('nombre', 'AGTE ANTIQ SIN AZUCAR 750ML', 'presentacion', ''))
+  );
+  if n <> 0 then raise exception 'FALLO: B emparejó líneas del negocio A'; end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', true);
+set local role authenticated;
+
+do $$
+begin
+  perform confirm_catalog_import('55555555-5555-5555-5555-555555555555', jsonb_build_array(jsonb_build_object(
+    'action', 'actualizar', 'name', 'Producto E', 'product_id', 'eeeeeeee-5555-5555-5555-555555555555',
+    'master_product_id', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'price', 1000, 'quantity', 0,
+    'source_name', 'AGTE ANTIQ SIN AZUCAR 750ML'
+  )));
+end $$;
+
+reset role;
+
+do $$
+declare
+  n int;
+  v_estado text;
+begin
+  select confirmaciones, estado into n, v_estado
+  from import_aliases_global where clave = 'agte antiq sin azucar 750 ml';
+  if n is distinct from 3 or v_estado is distinct from 'activa' then
+    raise exception 'FALLO: tres negocios distintos no activaron la equivalencia (%, estado %).', n, v_estado;
+  end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2', true);
+set local role authenticated;
+
+do $$
+declare
+  v_master uuid;
+  v_alias uuid;
+begin
+  select alias_master_id into v_master
+  from match_catalog_lines(
+    '22222222-2222-2222-2222-222222222222',
+    jsonb_build_array(jsonb_build_object('nombre', 'AGTE ANTIQ SIN AZUCAR 750ML', 'presentacion', ''))
+  );
+  if v_master is distinct from 'dddddddd-dddd-dddd-dddd-dddddddddddd' then
+    raise exception 'FALLO: tres negocios no enseñaron la equivalencia a un tercero';
+  end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', true);
+set local role authenticated;
+
+do $$
+declare
+  v_alias uuid;
+begin
+  update products set active = false where id = 'aaaaaaaa-1111-1111-1111-111111111111';
+  select alias_product_id into v_alias
+  from match_catalog_lines(
+    '11111111-1111-1111-1111-111111111111',
+    jsonb_build_array(jsonb_build_object('nombre', 'AGTE ANTIQ SIN AZUCAR 750ML', 'presentacion', ''))
+  );
+  if v_alias is not null then raise exception 'FALLO: se usó una equivalencia de un producto inactivo'; end if;
+end $$;
+
+reset role;
+select set_config('request.jwt.claim.sub', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3', true);
+set local role authenticated;
+
+do $$
+declare
+  n int;
+begin
+  delete from import_aliases_business where business_id = '11111111-1111-1111-1111-111111111111';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FALLO: un empleado borró equivalencias'; end if;
+end $$;
+
 do $$ begin raise notice 'AISLAMIENTO_OK'; end $$;
 rollback;

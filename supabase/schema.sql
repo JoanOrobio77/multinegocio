@@ -2,13 +2,14 @@
 -- Instalación nueva, en este orden: schema.sql, grants.sql, seed.sql.
 -- Si la base ya existe, no corras este archivo.
 -- Una tienda de un solo negocio: 005, luego 006, 007, 008 y 009.
--- Una base que ya tiene 012: solo migrations/013_origen_precio.sql.
--- Si todavía no tiene 012, corre antes migrations/012_lectura_groq.sql.
+-- Una base que ya tiene 013: solo migrations/014_equivalencias_importacion.sql.
+-- Si todavía no tiene 013, corre antes migrations/013_origen_precio.sql.
 -- pg_trgm: si CREATE EXTENSION falla en Supabase, actívala en Database → Extensions.
 
 create extension if not exists pgcrypto;
 create extension if not exists btree_gist;
 create extension if not exists pg_trgm;
+create extension if not exists unaccent;
 
 -- ============ Negocios ============
 
@@ -312,6 +313,33 @@ create table import_jobs (
 
 create index import_jobs_business_idx on import_jobs (business_id, created_at desc);
 
+-- Equivalencias aprendidas al confirmar una importación. No guardan precios ni cantidades.
+create table import_aliases_business (
+  business_id uuid not null references businesses(id) on delete cascade,
+  clave text not null check (char_length(clave) between 1 and 180),
+  ejemplo text not null check (char_length(ejemplo) between 1 and 200),
+  product_id uuid not null references products(id) on delete cascade,
+  veces_usado int not null default 1 check (veces_usado > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (business_id, clave)
+);
+
+create table import_aliases_global (
+  clave text primary key check (char_length(clave) between 1 and 180),
+  master_product_id uuid not null references master_products(id) on delete cascade,
+  estado text not null default 'propuesta' check (estado in ('propuesta', 'activa')),
+  confirmaciones int not null default 0 check (confirmaciones >= 0),
+  created_at timestamptz not null default now()
+);
+
+create table import_alias_confirmations (
+  clave text not null references import_aliases_global(clave) on delete cascade,
+  business_id uuid not null references businesses(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (clave, business_id)
+);
+
 create table ai_usage (
   id uuid primary key default gen_random_uuid(),
   business_id uuid not null references businesses(id) on delete cascade,
@@ -326,6 +354,8 @@ create index ai_usage_business_day_idx on ai_usage (business_id, used_on);
 
 insert into platform_settings (key, value)
 values ('ai_daily_reads', '{"basico":10,"completo":10}'::jsonb);
+insert into platform_settings (key, value)
+values ('import_alias_min_businesses', '{"min":3}'::jsonb);
 create index business_members_user_id_idx on business_members (user_id);
 
 -- ============ Funciones de acceso ============
@@ -1745,6 +1775,127 @@ language sql stable security definer set search_path = public as $$
   limit 40;
 $$;
 
+create function normalize_import_text(p_text text)
+returns text
+language sql
+immutable
+parallel safe
+set search_path = public, extensions
+as $$
+  select btrim(regexp_replace(
+    regexp_replace(
+      regexp_replace(
+        regexp_replace(
+          regexp_replace(lower(unaccent(coalesce(p_text, ''))), '(\d+)\s*ml\M', '\1 ml', 'g'),
+          '(\d+)\s*lt\M', '\1 l', 'g'
+        ),
+        '(\d+)\s*l\M', '\1 l', 'g'
+      ),
+      '(\d+)\s*kg\M', '\1 kg', 'g'
+    ),
+    '[^a-z0-9]+', ' ', 'g'
+  ));
+$$;
+
+create function import_alias_key(p_name text, p_presentation text)
+returns text
+language sql
+immutable
+parallel safe
+set search_path = public, extensions
+as $$
+  select case
+    when extra = '' or position(extra in base) > 0 then base
+    else btrim(base || ' ' || extra)
+  end
+  from (
+    select normalize_import_text(coalesce(p_name, '')) as base,
+           normalize_import_text(coalesce(p_presentation, '')) as extra
+  ) parts;
+$$;
+
+create function remember_import_line(
+  p_business_id uuid,
+  p_action text,
+  p_product uuid,
+  p_master uuid,
+  p_source_name text,
+  p_source_presentation text
+) returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_key text;
+  v_example text;
+  v_min int;
+  v_current uuid;
+  v_count int;
+begin
+  if p_action not in ('actualizar', 'vincular') or p_product is null then
+    return;
+  end if;
+  v_example := left(btrim(coalesce(p_source_name, '')), 200);
+  v_key := import_alias_key(v_example, p_source_presentation);
+  if v_key = '' then
+    return;
+  end if;
+  insert into import_aliases_business (business_id, clave, ejemplo, product_id)
+  values (p_business_id, v_key, v_example, p_product)
+  on conflict (business_id, clave) do update
+    set product_id = excluded.product_id,
+        ejemplo = excluded.ejemplo,
+        veces_usado = import_aliases_business.veces_usado + 1,
+        updated_at = now();
+
+  if p_master is null then
+    return;
+  end if;
+  if not exists (
+    select 1 from master_products m
+    where m.id = p_master and m.active and not m.draft
+  ) then
+    return;
+  end if;
+
+  insert into import_aliases_global (clave, master_product_id)
+  values (v_key, p_master)
+  on conflict (clave) do nothing;
+
+  select master_product_id into v_current from import_aliases_global where clave = v_key;
+  if v_current is distinct from p_master then
+    if not exists (
+      select 1 from import_alias_confirmations
+      where clave = v_key and business_id <> p_business_id
+    ) then
+      update import_aliases_global
+      set master_product_id = p_master, estado = 'propuesta', confirmaciones = 0
+      where clave = v_key;
+      delete from import_alias_confirmations where clave = v_key;
+    else
+      return;
+    end if;
+  end if;
+
+  insert into import_alias_confirmations (clave, business_id)
+  values (v_key, p_business_id)
+  on conflict do nothing;
+
+  select count(*) into v_count from import_alias_confirmations where clave = v_key;
+  select coalesce((value->>'min')::int, 3) into v_min
+  from platform_settings where key = 'import_alias_min_businesses';
+  v_min := greatest(coalesce(v_min, 3), 1);
+  update import_aliases_global
+  set confirmaciones = v_count,
+      estado = case
+        when estado = 'activa' then 'activa'
+        when v_count >= v_min then 'activa'
+        else 'propuesta'
+      end
+  where clave = v_key;
+end $$;
+
 create function match_catalog_lines(p_business_id uuid, p_lines jsonb)
 returns table (
   idx int,
@@ -1752,19 +1903,32 @@ returns table (
   master_name text,
   score real,
   product_id uuid,
-  product_name text
+  product_name text,
+  alias_product_id uuid,
+  alias_product_name text,
+  alias_master_id uuid,
+  alias_master_name text,
+  alias_store_product_id uuid,
+  alias_store_product_name text
 )
-language plpgsql stable security definer set search_path = public as $$
+language plpgsql stable security definer set search_path = public, extensions as $$
 declare
   v_line jsonb;
   v_index int := 0;
   v_name text;
   v_barcode text;
+  v_key text;
   v_master uuid;
   v_label text;
   v_score real;
   v_product uuid;
   v_product_name text;
+  v_alias_product uuid;
+  v_alias_product_name text;
+  v_alias_master uuid;
+  v_alias_master_name text;
+  v_alias_store uuid;
+  v_alias_store_name text;
 begin
   if not public.is_member(p_business_id) then
     return;
@@ -1775,6 +1939,32 @@ begin
   for v_line in select value from jsonb_array_elements(p_lines) loop
     v_name := lower(btrim(coalesce(v_line->>'nombre', '')));
     v_barcode := nullif(btrim(coalesce(v_line->>'codigo_barras', '')), '');
+    v_key := import_alias_key(v_line->>'nombre', v_line->>'presentacion');
+    v_alias_product := null;
+    v_alias_product_name := null;
+    v_alias_master := null;
+    v_alias_master_name := null;
+    v_alias_store := null;
+    v_alias_store_name := null;
+    if v_key <> '' then
+      select p.id, p.name into v_alias_product, v_alias_product_name
+      from import_aliases_business a
+      join products p on p.id = a.product_id and p.business_id = a.business_id
+      where a.business_id = p_business_id and a.clave = v_key and p.active
+      limit 1;
+      select g.master_product_id, m.name || ' ' || m.presentation
+        into v_alias_master, v_alias_master_name
+      from import_aliases_global g
+      join master_products m on m.id = g.master_product_id
+      where g.clave = v_key and g.estado = 'activa' and m.active and not m.draft
+      limit 1;
+      if v_alias_master is not null then
+        select p.id, p.name into v_alias_store, v_alias_store_name
+        from products p
+        where p.business_id = p_business_id and p.master_product_id = v_alias_master and p.active
+        limit 1;
+      end if;
+    end if;
     v_master := null;
     v_label := null;
     v_score := 0;
@@ -1821,6 +2011,12 @@ begin
     score := v_score;
     product_id := v_product;
     product_name := v_product_name;
+    alias_product_id := v_alias_product;
+    alias_product_name := v_alias_product_name;
+    alias_master_id := v_alias_master;
+    alias_master_name := v_alias_master_name;
+    alias_store_product_id := v_alias_store;
+    alias_store_product_name := v_alias_store_name;
     return next;
     v_index := v_index + 1;
   end loop;
@@ -1991,6 +2187,14 @@ begin
       insert into inventory_movements (business_id, product_id, quantity, reason, note)
       values (p_business_id, v_product, v_qty, 'entrada', 'Importación');
     end if;
+    perform remember_import_line(
+      p_business_id,
+      v_action,
+      v_product,
+      v_master,
+      coalesce(nullif(btrim(v_item->>'source_name'), ''), v_name),
+      v_item->>'source_presentation'
+    );
     v_saved := v_saved + 1;
   end loop;
   return v_saved;
@@ -2189,6 +2393,25 @@ create policy "miembros crean importaciones" on import_jobs for insert to authen
   with check (is_member(business_id) and user_id = auth.uid());
 create policy "miembros editan importaciones" on import_jobs for update to authenticated
   using (is_member(business_id)) with check (is_member(business_id));
+
+alter table import_aliases_business enable row level security;
+alter table import_aliases_global enable row level security;
+alter table import_alias_confirmations enable row level security;
+
+create policy "miembros leen equivalencias" on import_aliases_business for select to authenticated
+  using (is_member(business_id));
+create policy "dueño olvida equivalencias" on import_aliases_business for delete to authenticated
+  using (is_owner(business_id));
+
+create policy "superadmin lee equivalencias globales" on import_aliases_global for select to authenticated
+  using (is_platform_admin());
+create policy "superadmin aprueba equivalencias globales" on import_aliases_global for update to authenticated
+  using (is_platform_admin()) with check (is_platform_admin());
+create policy "superadmin borra equivalencias globales" on import_aliases_global for delete to authenticated
+  using (is_platform_admin());
+
+create policy "superadmin lee confirmaciones de equivalencias" on import_alias_confirmations for select to authenticated
+  using (is_platform_admin());
 
 create policy "miembros leen uso de IA" on ai_usage for select to authenticated
   using ((is_member(business_id) or is_platform_admin()) and status = 'confirmada');

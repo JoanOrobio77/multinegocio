@@ -4,7 +4,8 @@ import * as XLSX from "xlsx";
 import { applyColumnMap, parseCsv, parseXlsx } from "./csv";
 import { detectImport } from "./files";
 import { PRICE_LIST_PROMPT } from "../ai/prompt";
-import { chooseSuggestion, linkedProductName, lowConfidence } from "./match";
+import { chooseImportMatch, chooseSuggestion, linkedProductName, lowConfidence } from "./match";
+import { importAliasKey, normalizeImportText } from "./normalize";
 import { applyPriceChoice, documentAmount, priceKindNotice, sellsAtOrBelowCost, suggestSalePrice } from "./price";
 import { acceptAiDocument, parseAiDocument } from "./schema";
 
@@ -167,4 +168,60 @@ test("una línea vinculada guarda el nombre del catálogo y el prompt conserva l
   assert.equal(linkedProductName("crear", "TEQUILA JOSE CUERVO", null, "Tequila"), "TEQUILA JOSE CUERVO");
   assert.match(PRICE_LIST_PROMPT, /tildes/);
   assert.match(PRICE_LIST_PROMPT, /ñ/);
+});
+
+test("la clave de importación ignora tildes, puntuación y la forma de la unidad", () => {
+  const clave = "agte antioqueno 750 ml";
+  assert.equal(normalizeImportText("AGTE ANTIOQUEÑO 750ML"), clave);
+  assert.equal(normalizeImportText("agte antioqueno 750 ml"), clave);
+  assert.equal(normalizeImportText("AGTE. ANTIOQUEÑO 750 Ml"), clave);
+  assert.equal(importAliasKey("AGTE ANTIOQUEÑO 750ML", "750 ML"), clave);
+  assert.equal(importAliasKey("AGTE ANTIOQUEÑO", "750ML"), clave);
+  assert.equal(normalizeImportText("Hielo 2 KG"), "hielo 2 kg");
+  assert.equal(normalizeImportText("Gaseosa 1.5 LT"), "gaseosa 1 5 l");
+});
+
+test("el emparejamiento usa lo aprendido antes que la similitud", () => {
+  const similar = { id: "p-sim", name: "Parecido" };
+  const master = { id: "m-sim", name: "Maestro parecido", score: 0.8 };
+  const business = chooseImportMatch({
+    learnedBusiness: { id: "p-own", name: "Agua Cristal 600 ml" },
+    learnedGlobal: { id: "m-g", name: "Agua", storeProduct: null },
+    existing: similar,
+    master,
+  });
+  assert.equal(business.action, "actualizar");
+  assert.equal(business.productId, "p-own");
+  assert.equal(business.score, 1);
+  assert.equal(business.label, "Aprendido de tus importaciones");
+
+  const global = chooseImportMatch({
+    learnedBusiness: null,
+    learnedGlobal: { id: "m-g", name: "Aguardiente Antioqueño", storeProduct: null },
+    existing: similar,
+    master,
+  });
+  assert.equal(global.action, "vincular");
+  assert.equal(global.masterId, "m-g");
+  assert.equal(global.score, 0.95);
+  assert.equal(global.label, "Aprendido de otros estancos");
+
+  const alreadyInStore = chooseImportMatch({
+    learnedBusiness: null,
+    learnedGlobal: { id: "m-g", name: "Aguardiente Antioqueño", storeProduct: { id: "p-store", name: "Aguardiente Antioqueño" } },
+    existing: null,
+    master: null,
+  });
+  assert.equal(alreadyInStore.action, "actualizar");
+  assert.equal(alreadyInStore.productId, "p-store");
+  assert.equal(alreadyInStore.label, "Aprendido de otros estancos");
+
+  const fallback = chooseImportMatch({ learnedBusiness: null, learnedGlobal: null, existing: similar, master });
+  assert.equal(fallback.action, "actualizar");
+  assert.equal(fallback.productId, "p-sim");
+  assert.equal(fallback.label, null);
+
+  const onlyMaster = chooseImportMatch({ learnedBusiness: null, learnedGlobal: null, existing: null, master });
+  assert.equal(onlyMaster.action, "vincular");
+  assert.equal(onlyMaster.label, null);
 });
