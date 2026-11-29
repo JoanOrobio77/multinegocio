@@ -1,5 +1,6 @@
 import "server-only";
 
+import { prepareAiImage } from "../import/image";
 import { acceptAiDocument, type AiDocument } from "../import/schema";
 import { PRICE_LIST_PROMPT } from "./prompt";
 
@@ -196,24 +197,25 @@ export async function extractPriceLines(file: { bytes: Uint8Array; mime: string 
     throw new Error("La lectura con IA no está configurada. Puedes importar un Excel o un CSV.");
   }
   const { provider, key, model } = choice;
+  const prepared = await prepareAiImage(file);
   let calls = 0;
   try {
     const document = await acceptAiDocument(async () => {
       const prompt = calls === 0 ? PRICE_LIST_PROMPT : `${PRICE_LIST_PROMPT} La respuesta anterior no era JSON válido. Devuelve solo el JSON.`;
       if (provider === "groq") {
-        if (file.mime === "application/pdf") {
+        if (prepared.mime === "application/pdf") {
           throw new Error("Groq lee fotos JPG, PNG o WebP. Un PDF no se envía. Saca una foto de la factura o usa Excel.");
         }
         calls += 1;
-        return groq(key, model, file, prompt);
+        return groq(key, model, prepared, prompt);
       }
       if (provider === "openai") {
         calls += 1;
-        return openAi(key, model, file, prompt);
+        return openAi(key, model, prepared, prompt);
       }
       if (provider === "anthropic") {
         calls += 1;
-        return anthropic(key, model, file, prompt);
+        return anthropic(key, model, prepared, prompt);
       }
       unsupported();
     });
