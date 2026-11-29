@@ -1354,23 +1354,23 @@ insert into master_products (id, name, brand, kind, presentation, draft, active)
 values ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'Aguardiente Prueba', 'Prueba', 'aguardiente', '750 ml', false, true);
 
 insert into businesses (id, slug, name, status) values
-  ('44444444-4444-4444-4444-444444444444', 'estanco-d', 'Estanco D', 'active'),
-  ('55555555-5555-5555-5555-555555555555', 'estanco-e', 'Estanco E', 'active');
+  ('66666666-6666-6666-6666-666666666666', 'estanco-d', 'Estanco D', 'active'),
+  ('77777777-7777-7777-7777-777777777777', 'estanco-e', 'Estanco E', 'active');
 insert into business_settings (business_id) values
-  ('44444444-4444-4444-4444-444444444444'),
-  ('55555555-5555-5555-5555-555555555555');
+  ('66666666-6666-6666-6666-666666666666'),
+  ('77777777-7777-7777-7777-777777777777');
 insert into business_members (business_id, user_id, role) values
-  ('44444444-4444-4444-4444-444444444444', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner'),
-  ('55555555-5555-5555-5555-555555555555', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner');
+  ('66666666-6666-6666-6666-666666666666', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner'),
+  ('77777777-7777-7777-7777-777777777777', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1', 'owner');
 insert into categories (business_id, name, slug) values
-  ('44444444-4444-4444-4444-444444444444', 'General D', 'general-d'),
-  ('55555555-5555-5555-5555-555555555555', 'General E', 'general-e');
+  ('66666666-6666-6666-6666-666666666666', 'General D', 'general-d'),
+  ('77777777-7777-7777-7777-777777777777', 'General E', 'general-e');
 insert into products (id, business_id, category_id, name, price, stock, kind)
-select 'dddddddd-4444-4444-4444-444444444444', '44444444-4444-4444-4444-444444444444', c.id, 'Producto D', 1000, 1, 'product'
-from categories c where c.business_id = '44444444-4444-4444-4444-444444444444';
+select 'dddddddd-6666-6666-6666-666666666666', '66666666-6666-6666-6666-666666666666', c.id, 'Producto D', 1000, 1, 'product'
+from categories c where c.business_id = '66666666-6666-6666-6666-666666666666';
 insert into products (id, business_id, category_id, name, price, stock, kind)
-select 'eeeeeeee-5555-5555-5555-555555555555', '55555555-5555-5555-5555-555555555555', c.id, 'Producto E', 1000, 1, 'product'
-from categories c where c.business_id = '55555555-5555-5555-5555-555555555555';
+select 'eeeeeeee-7777-7777-7777-777777777777', '77777777-7777-7777-7777-777777777777', c.id, 'Producto E', 1000, 1, 'product'
+from categories c where c.business_id = '77777777-7777-7777-7777-777777777777';
 
 do $$
 begin
@@ -1461,8 +1461,8 @@ set local role authenticated;
 
 do $$
 begin
-  perform confirm_catalog_import('44444444-4444-4444-4444-444444444444', jsonb_build_array(jsonb_build_object(
-    'action', 'actualizar', 'name', 'Producto D', 'product_id', 'dddddddd-4444-4444-4444-444444444444',
+  perform confirm_catalog_import('66666666-6666-6666-6666-666666666666', jsonb_build_array(jsonb_build_object(
+    'action', 'actualizar', 'name', 'Producto D', 'product_id', 'dddddddd-6666-6666-6666-666666666666',
     'master_product_id', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'price', 1000, 'quantity', 0,
     'source_name', 'AGTE ANTIQ SIN AZUCAR 750ML'
   )));
@@ -1509,8 +1509,8 @@ set local role authenticated;
 
 do $$
 begin
-  perform confirm_catalog_import('55555555-5555-5555-5555-555555555555', jsonb_build_array(jsonb_build_object(
-    'action', 'actualizar', 'name', 'Producto E', 'product_id', 'eeeeeeee-5555-5555-5555-555555555555',
+  perform confirm_catalog_import('77777777-7777-7777-7777-777777777777', jsonb_build_array(jsonb_build_object(
+    'action', 'actualizar', 'name', 'Producto E', 'product_id', 'eeeeeeee-7777-7777-7777-777777777777',
     'master_product_id', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'price', 1000, 'quantity', 0,
     'source_name', 'AGTE ANTIQ SIN AZUCAR 750ML'
   )));
