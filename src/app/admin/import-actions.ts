@@ -122,20 +122,20 @@ async function enrich(
 export async function startImport(formData: FormData) {
   const { supabase, business, owner } = await shop();
   const file = formData.get("file");
-  if (!(file instanceof File) || file.size === 0) await fail("/admin/importar", "Elige un archivo.");
+  if (!(file instanceof File) || file.size === 0) return fail("/admin/importar", "Elige un archivo.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   const detected = detectImport(bytes, file.name);
-  if ("error" in detected) await fail("/admin/importar", detected.error);
+  if ("error" in detected) return fail("/admin/importar", detected.error);
 
   if (detected.kind === "pdf" && aiConfigured() && !aiReadsPdf()) {
-    await fail("/admin/importar", "Groq lee fotos JPG, PNG o WebP. Un PDF no se envía. Saca una foto de la factura o usa Excel.");
+    return fail("/admin/importar", "Groq lee fotos JPG, PNG o WebP. Un PDF no se envía. Saca una foto de la factura o usa Excel.");
   }
   if ((detected.kind === "image" || detected.kind === "pdf") && !aiConfigured()) {
-    await fail("/admin/importar", "La lectura con IA no está configurada. Puedes importar un Excel o un CSV.");
+    return fail("/admin/importar", "La lectura con IA no está configurada. Puedes importar un Excel o un CSV.");
   }
 
   const userId = (await supabase.auth.getUser()).data.user?.id;
-  if (!userId) await fail("/admin/importar", "Entra de nuevo al panel.");
+  if (!userId) return fail("/admin/importar", "Entra de nuevo al panel.");
   const id = crypto.randomUUID();
   const extension = detected.kind === "xlsx" ? "xlsx" : detected.kind === "pdf" ? "pdf" : detected.kind === "csv" ? "csv" : "img";
   const path = `${business.id}/imports/${id}.${extension}`;
@@ -147,11 +147,11 @@ export async function startImport(formData: FormData) {
     status: "revisando",
     file_path: path,
   });
-  if (jobError) await fail("/admin/importar", "No se pudo abrir la importación.");
+  if (jobError) return fail("/admin/importar", "No se pudo abrir la importación.");
   const { error: uploadError } = await supabase.storage.from("imports").upload(path, bytes, { contentType: detected.mime });
   if (uploadError) {
     await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-    await fail("/admin/importar", "No se pudo guardar el archivo.");
+    return fail("/admin/importar", "No se pudo guardar el archivo.");
   }
 
   const { data: settings } = await supabase
@@ -168,7 +168,7 @@ export async function startImport(formData: FormData) {
     } catch (error) {
       const message = error instanceof Error ? error.message : "No se pudo leer el archivo.";
       await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-      await fail("/admin/importar", message);
+      return fail("/admin/importar", message);
     }
     await supabase.from("import_jobs").update({ result: { headers: rows[0] ?? [], rows: rows.slice(0, 8), all: rows } }).eq("id", id);
     redirect(await here(`/admin/importar/${id}`));
@@ -210,7 +210,7 @@ export async function startImport(formData: FormData) {
   }
   if (failure) {
     await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-    await fail("/admin/importar", failure);
+    return fail("/admin/importar", failure);
   }
   redirect(await here(`/admin/importar/${id}`));
 }
@@ -233,7 +233,7 @@ export async function mapImportColumns(formData: FormData) {
   const id = text(formData.get("id"));
   const { data: job } = await supabase.from("import_jobs").select("id, result").eq("id", id).eq("business_id", business.id).maybeSingle();
   const all = (job?.result as { all?: string[][] } | null)?.all;
-  if (!all) await fail("/admin/importar", "No encontramos esa importación.");
+  if (!all) return fail("/admin/importar", "No encontramos esa importación.");
   const mapping = {
     name: Number(formData.get("name")),
     presentation: Number(formData.get("presentation")),
@@ -242,7 +242,7 @@ export async function mapImportColumns(formData: FormData) {
     stock: Number(formData.get("stock")),
     barcode: Number(formData.get("barcode")),
   };
-  if (!Number.isInteger(mapping.name) || mapping.name < 0) await fail(`/admin/importar/${id}`, "Indica cuál columna es el nombre.");
+  if (!Number.isInteger(mapping.name) || mapping.name < 0) return fail(`/admin/importar/${id}`, "Indica cuál columna es el nombre.");
   const mapped = applyColumnMap(all, mapping);
   const { data: settings } = await supabase.from("business_settings").select("sale_margin_percent").eq("business_id", business.id).maybeSingle();
   const lineas = await enrich(
@@ -284,7 +284,7 @@ export async function confirmImport(formData: FormData) {
   try {
     lines = JSON.parse(text(formData.get("lines")));
   } catch {
-    await fail(`/admin/importar/${id}`, "Revisa la tabla antes de guardar.");
+    return fail(`/admin/importar/${id}`, "Revisa la tabla antes de guardar.");
   }
   const whole = (value: number | null | undefined) =>
     value == null || !Number.isFinite(value) ? null : Math.round(value);
@@ -307,7 +307,7 @@ export async function confirmImport(formData: FormData) {
   if (error) {
     const message = error.message.replace(/^ERROR:\s*/i, "");
     console.error(error.message);
-    await fail(`/admin/importar/${id}`, message || "No se guardó ninguna línea.");
+    return fail(`/admin/importar/${id}`, message || "No se guardó ninguna línea.");
   }
   await supabase.from("import_jobs").update({ status: "confirmado" }).eq("id", id).eq("business_id", business.id);
   updateTag(`catalog:${business.slug}`);
