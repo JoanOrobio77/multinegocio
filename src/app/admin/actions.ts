@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh, updateTag } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireAdmin, requireOwner } from "@/lib/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -11,6 +12,18 @@ const NEXT_STATUS = {
   en_camino: ["entregado", "cancelado"],
 } as const;
 
+async function here(path: string) {
+  const headerStore = await headers();
+  const host = (headerStore.get("x-business-host") || headerStore.get("host") || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase()
+    .replace(/:\d+$/, "");
+  const slug = headerStore.get("x-business-slug");
+  if ((host !== "localhost" && host !== "127.0.0.1") || !slug) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}negocio=${encodeURIComponent(slug)}`;
+}
+
 export async function signIn(_prev: string | null, formData: FormData) {
   const supabase = await createServerSupabase();
   const { error } = await supabase.auth.signInWithPassword({
@@ -18,13 +31,13 @@ export async function signIn(_prev: string | null, formData: FormData) {
     password: String(formData.get("password")),
   });
   if (error) return "Correo o contraseña incorrectos.";
-  redirect("/admin");
+  redirect(await here("/admin"));
 }
 
 export async function signOut() {
   const supabase = await createServerSupabase();
   await supabase.auth.signOut();
-  redirect("/admin/login");
+  redirect(await here("/admin/login"));
 }
 
 export async function updateOrderStatus(formData: FormData) {
