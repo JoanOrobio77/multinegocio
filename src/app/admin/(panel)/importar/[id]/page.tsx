@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { mapImportColumns } from "../../../import-actions";
 import { ImportReview, type ReviewLine } from "@/components/import-review";
 import { requireAdmin } from "@/lib/auth";
+import { priceKindNotice, type PriceKind } from "@/lib/import/price";
 
 const field = "rounded-xl border border-black/10 px-3 py-2";
 
@@ -32,12 +33,14 @@ async function Job({
   if (business.template !== "tienda") return <p>La importación es para la tienda.</p>;
   const { data: job } = await supabase
     .from("import_jobs")
-    .select("id, result, status")
+    .select("id, result, status, price_kind")
     .eq("id", id)
     .eq("business_id", business.id)
     .maybeSingle();
   if (!job) return <p>No encontramos esa importación.</p>;
   const result = (job.result ?? {}) as { headers?: string[]; rows?: string[][]; lineas?: ReviewLine[] };
+  const chosen: PriceKind = job.price_kind === "venta" ? "venta" : "compra";
+  const priceNotice = priceKindNotice(chosen, (result.lineas ?? []).map((line) => line.tipo_precio_ia));
   const [{ data: categories }, { data: masters }] = await Promise.all([
     supabase.from("categories").select("id, name").eq("business_id", business.id).order("sort_order"),
     supabase.rpc("search_master_products", { p_query: "", p_kind: null, p_include_drafts: false }),
@@ -50,7 +53,11 @@ async function Job({
       {!result.lineas && result.headers && (
         <form action={mapImportColumns} className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-black/10">
           <input type="hidden" name="id" value={job.id} />
-          <p className="text-sm text-slate-600">Indica qué columna es cada dato. En una factura, el valor suele ser el costo.</p>
+          <p className="text-sm text-slate-600">
+            {chosen === "compra"
+              ? "Indicaste precios de compra. El valor se guarda como costo y el precio de venta se sugiere con el margen."
+              : "Indicaste precios de venta. El valor se guarda como precio y el costo queda vacío."}
+          </p>
           <div className="grid gap-3 sm:grid-cols-3">
             <Column name="name" label="Nombre" headers={result.headers} />
             <Column name="presentation" label="Presentación" headers={result.headers} optional />
@@ -84,6 +91,7 @@ async function Job({
           categories={categories ?? []}
           masters={(masters ?? []) as { id: string; name: string; presentation: string }[]}
           owner={owner}
+          priceNotice={priceNotice}
         />
       )}
     </div>

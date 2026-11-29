@@ -3,14 +3,16 @@
 import { useState } from "react";
 import { confirmImport } from "@/app/admin/import-actions";
 import { lowConfidence } from "@/lib/import/match";
-import { suggestSalePrice } from "@/lib/import/price";
+import { sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 
 export type ReviewLine = {
   nombre: string;
   presentacion: string | null;
   cantidad: number | null;
   precio_unitario: number | null;
+  tipo_precio_ia?: PriceKind | null;
   codigo_barras: string | null;
+  confirmado?: boolean;
   confianza: number | null;
   costo: number | null;
   master_product_id: string | null;
@@ -39,12 +41,14 @@ export function ImportReview({
   categories,
   masters,
   owner,
+  priceNotice,
 }: {
   jobId: string;
   lines: ReviewLine[];
   categories: { id: number; name: string }[];
   masters: { id: string; name: string; presentation: string }[];
   owner: boolean;
+  priceNotice?: string | null;
 }) {
   const [rows, setRows] = useState(lines);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +74,7 @@ export function ImportReview({
           price: Math.round(Number(data.get(`price-${index}`) || 0)),
           quantity: Math.round(Number(data.get(`qty-${index}`) || 0)),
           barcode: row.codigo_barras,
+          confirmed: row.confirmado === true,
           ...(owner ? { cost: Math.round(Number(data.get(`cost-${index}`) || 0)) } : {}),
         }));
         const problems: string[] = [];
@@ -77,6 +82,9 @@ export function ImportReview({
           if (line.action === "omitir") continue;
           if (!line.name.trim()) problems.push("Hay una fila sin nombre.");
           if (!(line.price > 0)) problems.push(`${line.name || "Una fila"}: escribe el precio de venta.`);
+          if (owner && sellsAtOrBelowCost(line.price, line.cost) && !line.confirmed) {
+            problems.push(`${line.name}: el precio de venta no supera el costo. Confirma esa línea para guardarla.`);
+          }
           if (line.action === "vincular" && !line.master_product_id) {
             problems.push(`${line.name}: Vincular pide un producto en Sugerencia. Si dice Sin catálogo, elige Crear nuevo.`);
           }
@@ -96,7 +104,8 @@ export function ImportReview({
     >
       <input type="hidden" name="id" value={jobId} />
       <input type="hidden" name="lines" />
-      <p className="text-sm text-slate-600">Las filas amarillas tienen baja confianza. Confirma antes de guardar.</p>
+      {priceNotice && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">{priceNotice}</p>}
+      <p className="text-sm text-slate-600">Las filas amarillas tienen baja confianza. Las rojas venden a un precio que no supera el costo: confírmalas antes de guardar.</p>
       {!hasCatalog && (
         <p className="mt-2 text-sm text-slate-600">
           El catálogo compartido no tiene productos publicados. Crear nuevo lo agrega solo a esta tienda. Actualizar existente cambia uno que ya está.
@@ -119,8 +128,10 @@ export function ImportReview({
             {rows.map((row, index) => {
               const warn = lowConfidence(row.confianza, row.score);
               const action = readyAction(row.action, hasCatalog, row.product_id);
+              const price = Number(row.precio_unitario ?? 0);
+              const below = owner && sellsAtOrBelowCost(price, row.costo);
               return (
-                <tr key={`${row.nombre}-${index}`} className={warn ? "bg-amber-100" : undefined}>
+                <tr key={`${row.nombre}-${index}`} className={below ? "bg-red-100" : warn ? "bg-amber-100" : undefined}>
                   <td className="p-2">
                     <input
                       value={row.nombre}
@@ -171,13 +182,31 @@ export function ImportReview({
                       name={`price-${index}`}
                       type="number"
                       min={0}
-                      defaultValue={row.precio_unitario ?? (row.costo && row.costo > 0 ? suggestSalePrice(row.costo) : "")}
+                      value={row.precio_unitario ?? ""}
+                      onChange={(event) => update(index, { precio_unitario: event.target.value === "" ? null : Number(event.target.value) })}
                       className="w-24 rounded-lg border border-black/10 px-2 py-1"
                     />
+                    {below && (
+                      <label className="mt-1 flex items-center gap-1 text-xs font-semibold text-red-800">
+                        <input
+                          type="checkbox"
+                          checked={row.confirmado === true}
+                          onChange={(event) => update(index, { confirmado: event.target.checked })}
+                        />
+                        Confirmo este precio
+                      </label>
+                    )}
                   </td>
                   {owner && (
                     <td className="p-2">
-                      <input name={`cost-${index}`} type="number" min={0} defaultValue={row.costo ?? ""} className="w-24 rounded-lg border border-black/10 px-2 py-1" />
+                      <input
+                        name={`cost-${index}`}
+                        type="number"
+                        min={0}
+                        value={row.costo ?? ""}
+                        onChange={(event) => update(index, { costo: event.target.value === "" ? null : Number(event.target.value) })}
+                        className="w-24 rounded-lg border border-black/10 px-2 py-1"
+                      />
                     </td>
                   )}
                   <td className="p-2">

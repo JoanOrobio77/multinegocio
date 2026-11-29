@@ -2,7 +2,8 @@
 -- Instalación nueva, en este orden: schema.sql, grants.sql, seed.sql.
 -- Si la base ya existe, no corras este archivo.
 -- Una tienda de un solo negocio: 005, luego 006, 007, 008 y 009.
--- Una base que ya tiene 011: solo migrations/012_lectura_groq.sql.
+-- Una base que ya tiene 012: solo migrations/013_origen_precio.sql.
+-- Si todavía no tiene 012, corre antes migrations/012_lectura_groq.sql.
 -- pg_trgm: si CREATE EXTENSION falla en Supabase, actívala en Database → Extensions.
 
 create extension if not exists pgcrypto;
@@ -304,6 +305,7 @@ create table import_jobs (
   status text not null check (status in ('revisando', 'confirmado', 'fallido')),
   file_path text,
   result jsonb,
+  price_kind text not null default 'compra' check (price_kind in ('compra', 'venta')),
   created_at timestamptz not null default now(),
   check (file_path is null or char_length(file_path) <= 300)
 );

@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { applyColumnMap, parseCsv, parseXlsx } from "./csv";
 import { detectImport } from "./files";
 import { chooseSuggestion, lowConfidence } from "./match";
-import { suggestSalePrice } from "./price";
+import { applyPriceChoice, documentAmount, priceKindNotice, sellsAtOrBelowCost, suggestSalePrice } from "./price";
 import { acceptAiDocument, parseAiDocument } from "./schema";
 
 const facturaRon = [
@@ -135,4 +135,27 @@ test("empareja, sugiere el precio con margen y redondea a 100", () => {
   assert.equal(suggestSalePrice(0, 30), 0);
   assert.equal(lowConfidence(0.22, 0.82), true);
   assert.equal(lowConfidence(0.91, 0.82), false);
+});
+
+test("la elección del usuario manda sobre el tipo de precio de la IA", () => {
+  assert.equal(documentAmount("compra", null, 38500), 38500);
+  assert.equal(documentAmount("venta", 38500, null), 38500);
+  const purchase = applyPriceChoice({ value: 38500, chosen: "compra", owner: true, margin: 30 });
+  assert.equal(purchase.costo, 38500);
+  assert.equal(purchase.precio_unitario, 50100);
+  assert.equal(purchase.tipo_precio, "compra");
+  const staff = applyPriceChoice({ value: 38500, chosen: "compra", owner: false, margin: 30 });
+  assert.equal(staff.costo, null);
+  assert.equal(staff.precio_unitario, 50100);
+  const sale = applyPriceChoice({ value: 38500, chosen: "venta", owner: true, margin: 30 });
+  assert.equal(sale.precio_unitario, 38500);
+  assert.equal(sale.costo, null);
+  assert.equal(
+    priceKindNotice("compra", ["venta", "venta"]),
+    "La IA cree que estos precios son de venta; los tratamos como de compra porque así lo indicaste.",
+  );
+  assert.equal(priceKindNotice("compra", ["compra", null]), null);
+  assert.equal(sellsAtOrBelowCost(100, 100), true);
+  assert.equal(sellsAtOrBelowCost(101, 100), false);
+  assert.equal(sellsAtOrBelowCost(100, null), false);
 });

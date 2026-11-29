@@ -9,7 +9,7 @@ import { AiCallError, aiConfigured, aiReadsPdf, extractPriceLines } from "@/lib/
 import { applyColumnMap, parseCsv, parseXlsx } from "@/lib/import/csv";
 import { detectImport } from "@/lib/import/files";
 import { chooseSuggestion } from "@/lib/import/match";
-import { suggestSalePrice } from "@/lib/import/price";
+import { applyPriceChoice, documentAmount, sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 import type { AiLine } from "@/lib/import/schema";
 
 function text(value: FormDataEntryValue | null) {
@@ -53,12 +53,17 @@ async function shop() {
   return session;
 }
 
+function priceKind(value: unknown): PriceKind | null {
+  return value === "compra" || value === "venta" ? value : null;
+}
+
 type DraftLine = {
   nombre: string;
   presentacion: string | null;
   cantidad: number | null;
   precio_unitario: number | null;
   tipo_precio: "compra" | "venta" | null;
+  tipo_precio_ia: "compra" | "venta" | null;
   codigo_barras: string | null;
   confianza: number | null;
   costo: number | null;
@@ -76,6 +81,7 @@ async function enrich(
   lines: Omit<DraftLine, "master_product_id" | "master_name" | "score" | "product_id" | "product_name" | "action">[],
   owner: boolean,
   margin: number,
+  chosen: PriceKind,
 ) {
   const { data } = await supabase.rpc("match_catalog_lines", {
     p_business_id: businessId,
@@ -97,17 +103,13 @@ async function enrich(
         ? { id: match.master_product_id, name: match.master_name ?? "", score: Number(match.score ?? 0) }
         : null,
     );
-    const purchase = line.tipo_precio === "compra" ? line.precio_unitario : line.costo;
-    const sale =
-      line.tipo_precio === "venta" && line.precio_unitario
-        ? Math.round(line.precio_unitario)
-        : owner && purchase
-          ? suggestSalePrice(purchase, margin)
-          : 0;
+    const priced = applyPriceChoice({ value: line.precio_unitario, chosen, owner, margin });
     const stored: DraftLine = {
       ...line,
-      precio_unitario: sale || null,
-      costo: owner && purchase ? Math.round(purchase) : null,
+      tipo_precio: priced.tipo_precio,
+      tipo_precio_ia: line.tipo_precio_ia ?? null,
+      precio_unitario: priced.precio_unitario,
+      costo: priced.costo,
       master_product_id: suggestion.masterId,
       master_name: match?.master_name ?? null,
       score: match?.score === null || match?.score === undefined ? null : Number(match.score),
@@ -121,6 +123,8 @@ async function enrich(
 
 export async function startImport(formData: FormData) {
   const { supabase, business, owner } = await shop();
+  const chosen = priceKind(text(formData.get("price_kind")));
+  if (!chosen) return fail("/admin/importar", "Indica si los precios son de compra o de venta.");
   const file = formData.get("file");
   if (!(file instanceof File) || file.size === 0) return fail("/admin/importar", "Elige un archivo.");
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -146,6 +150,7 @@ export async function startImport(formData: FormData) {
     kind: detected.kind,
     status: "revisando",
     file_path: path,
+    price_kind: chosen,
   });
   if (jobError) return fail("/admin/importar", "No se pudo abrir la importación.");
   const { error: uploadError } = await supabase.storage.from("imports").upload(path, bytes, { contentType: detected.mime });
@@ -193,6 +198,7 @@ export async function startImport(formData: FormData) {
       extracted.document.lineas.map(toDraft),
       owner,
       margin,
+      chosen,
     );
     await supabase.from("import_jobs").update({ result: { lineas } }).eq("id", id);
   } catch (error) {
@@ -222,18 +228,20 @@ function toDraft(line: AiLine) {
     cantidad: line.cantidad ?? null,
     precio_unitario: line.precio_unitario ?? null,
     tipo_precio: line.tipo_precio ?? null,
+    tipo_precio_ia: line.tipo_precio ?? null,
     codigo_barras: line.codigo_barras ?? null,
     confianza: line.confianza,
-    costo: line.tipo_precio === "compra" ? line.precio_unitario ?? null : null,
+    costo: null,
   };
 }
 
 export async function mapImportColumns(formData: FormData) {
   const { supabase, business, owner } = await shop();
   const id = text(formData.get("id"));
-  const { data: job } = await supabase.from("import_jobs").select("id, result").eq("id", id).eq("business_id", business.id).maybeSingle();
+  const { data: job } = await supabase.from("import_jobs").select("id, result, price_kind").eq("id", id).eq("business_id", business.id).maybeSingle();
+  const chosen = priceKind(job?.price_kind);
   const all = (job?.result as { all?: string[][] } | null)?.all;
-  if (!all) return fail("/admin/importar", "No encontramos esa importación.");
+  if (!job || !all || !chosen) return fail("/admin/importar", "No encontramos esa importación.");
   const mapping = {
     name: Number(formData.get("name")),
     presentation: Number(formData.get("presentation")),
@@ -252,14 +260,16 @@ export async function mapImportColumns(formData: FormData) {
       nombre: row.nombre,
       presentacion: row.presentacion,
       cantidad: row.cantidad,
-      precio_unitario: row.precio ?? row.costo,
-      tipo_precio: row.costo !== null && row.precio === null ? "compra" : row.precio !== null ? "venta" : null,
+      precio_unitario: documentAmount(chosen, row.costo, row.precio),
+      tipo_precio: chosen,
+      tipo_precio_ia: null,
       codigo_barras: row.codigo_barras,
       confianza: 1,
-      costo: row.costo,
+      costo: null,
     })),
     owner,
     settings?.sale_margin_percent ?? 30,
+    chosen,
   );
   await supabase.from("import_jobs").update({ result: { lineas } }).eq("id", id).eq("business_id", business.id);
   refresh();
@@ -280,6 +290,7 @@ export async function confirmImport(formData: FormData) {
     cost?: number | null;
     quantity?: number;
     barcode?: string | null;
+    confirmed?: boolean;
   }[];
   try {
     lines = JSON.parse(text(formData.get("lines")));
@@ -288,6 +299,16 @@ export async function confirmImport(formData: FormData) {
   }
   const whole = (value: number | null | undefined) =>
     value == null || !Number.isFinite(value) ? null : Math.round(value);
+  if (owner) {
+    for (const line of lines) {
+      if (line.action === "omitir") continue;
+      const price = whole(line.price) ?? 0;
+      const cost = whole(line.cost);
+      if (sellsAtOrBelowCost(price, cost) && line.confirmed !== true) {
+        return fail(`/admin/importar/${id}`, `${line.name || "Una fila"}: el precio de venta no supera el costo. Confirma esa línea para guardarla.`);
+      }
+    }
+  }
   const payload = lines.map((line) => ({
     action: line.action,
     name: line.name,

@@ -43,6 +43,17 @@ async function Import({ searchParams }: { searchParams: Promise<{ ok?: string; e
         </p>
       )}
       <form action={startImport} className="space-y-3 rounded-2xl bg-white p-4 ring-1 ring-black/10">
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold text-brand-900">¿Qué documento es?</legend>
+          <label className="flex items-start gap-2 text-sm">
+            <input name="price_kind" type="radio" value="compra" defaultChecked required className="mt-1" />
+            Factura o lista de mi proveedor (precios de compra)
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input name="price_kind" type="radio" value="venta" required className="mt-1" />
+            Mi lista de precios de venta
+          </label>
+        </fieldset>
         <input name="file" type="file" required accept=".csv,.xlsx,image/jpeg,image/png,image/webp,application/pdf" className="block text-sm" />
         <p className="text-xs text-slate-500">Máximo 10 MB. Un PDF puede tener hasta 5 páginas.</p>
         <button className="rounded-xl bg-brand-700 px-4 py-3 font-bold text-white">Continuar a la revisión</button>
