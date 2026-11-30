@@ -6,6 +6,7 @@ import { notFound, redirect } from "next/navigation";
 import { requirePlatformAdmin } from "@/lib/auth";
 import { DOMAIN, isPlatformConsoleHost, isSlug, ownerWelcomeUrl } from "@/lib/platform";
 import { createAdminSupabase } from "@/lib/supabase/admin";
+import { createImplicitAuthClient } from "@/lib/supabase/public";
 import { createServerSupabase } from "@/lib/supabase/server";
 import type { OpeningHours } from "@/lib/types";
 
@@ -454,7 +455,7 @@ export async function resendInvite(formData: FormData) {
   const invited = await admin.auth.admin.inviteUserByEmail(email, { redirectTo: welcome });
   let message = "Reenvié la invitación.";
   if (alreadyRegistered(invited.error)) {
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: welcome });
+    const { error } = await createImplicitAuthClient().auth.resetPasswordForEmail(email, { redirectTo: welcome });
     if (error) notice(`/plataforma/${id}`, "error", inviteError(error));
     message = "Esa persona ya tenía cuenta. Le envié un enlace para definir la contraseña.";
   } else if (invited.error) {
