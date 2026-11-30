@@ -17,3 +17,9 @@ export function groqBusyMessage(status: number, retryAfter: string | null) {
   if (status !== 429) return null;
   return `La IA está ocupada. Intenta de nuevo en ${waitSeconds(retryAfter)} segundos.`;
 }
+
+// Si el error es de capacidad (Groq ocupado), devuelve cuántos segundos esperar.
+export function esperaPorOcupado(message: string): number | null {
+  const match = /^La IA está ocupada\. Intenta de nuevo en (\d+) segundos\.$/.exec(message);
+  return match ? Number(match[1]) : null;
+}

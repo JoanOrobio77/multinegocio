@@ -2,12 +2,15 @@
 
 import { refresh, updateTag } from "next/cache";
 import { headers } from "next/headers";
-import { redirect, unstable_rethrow } from "next/navigation";
+import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { AiCallError, aiConfigured, aiReadsPdf, extractPriceLines } from "@/lib/ai/client";
+import { esperaPorOcupado } from "@/lib/ai/busy";
 import { applyColumnMap, parseCsv, parseXlsx } from "@/lib/import/csv";
 import { detectImport } from "@/lib/import/files";
+import { STUCK_AFTER_MS } from "@/lib/import/lectura";
 import { chooseImportMatch, linkedProductName } from "@/lib/import/match";
 import { applyPriceChoice, documentAmount, sellsAtOrBelowCost, type PriceKind } from "@/lib/import/price";
 import type { AiLine } from "@/lib/import/schema";
@@ -33,11 +36,16 @@ async function fail(path: string, message: string): Promise<never> {
   redirect(`${base}${base.includes("?") ? "&" : "?"}error=${encodeURIComponent(message)}`);
 }
 
-async function closeReservation(reservation: string, units: number) {
-  const { business } = await requireAdmin();
-  const admin = createAdminSupabase();
+// Cierra una reserva de lecturas. Se usa también en segundo plano, así que recibe el
+// cliente de servicio y el negocio en vez de leer la sesión de la petición.
+async function settleReservation(
+  admin: ReturnType<typeof createAdminSupabase>,
+  businessId: string,
+  reservation: string,
+  units: number,
+) {
   const { data, error } = await admin.from("ai_usage").select("business_id").eq("id", reservation).maybeSingle();
-  if (error || data?.business_id !== business.id) {
+  if (error || data?.business_id !== businessId) {
     throw new Error("No encontramos esa reserva.");
   }
   const result =
@@ -147,7 +155,8 @@ async function enrich(
 }
 
 export async function startImport(formData: FormData) {
-  const { supabase, business, owner } = await shop();
+  const session = await shop();
+  const { supabase, business } = session;
   const chosen = priceKind(text(formData.get("price_kind")));
   if (!chosen) return fail("/admin/importar", "Indica si los precios son de compra o de venta.");
   const file = formData.get("file");
@@ -168,12 +177,14 @@ export async function startImport(formData: FormData) {
   const id = crypto.randomUUID();
   const extension = detected.kind === "xlsx" ? "xlsx" : detected.kind === "pdf" ? "pdf" : detected.kind === "csv" ? "csv" : "img";
   const path = `${business.id}/imports/${id}.${extension}`;
+  const byAi = detected.kind === "image" || detected.kind === "pdf";
   const { error: jobError } = await supabase.from("import_jobs").insert({
     id,
     business_id: business.id,
     user_id: userId,
     kind: detected.kind,
-    status: "revisando",
+    status: byAi ? "en_cola" : "revisando",
+    lectura_desde: byAi ? new Date().toISOString() : null,
     file_path: path,
     price_kind: chosen,
   });
@@ -183,13 +194,6 @@ export async function startImport(formData: FormData) {
     await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
     return fail("/admin/importar", "No se pudo guardar el archivo.");
   }
-
-  const { data: settings } = await supabase
-    .from("business_settings")
-    .select("sale_margin_percent")
-    .eq("business_id", business.id)
-    .maybeSingle();
-  const margin = settings?.sale_margin_percent ?? 30;
 
   if (detected.kind === "csv" || detected.kind === "xlsx") {
     let rows: string[][];
@@ -204,45 +208,116 @@ export async function startImport(formData: FormData) {
     redirect(await here(`/admin/importar/${id}`));
   }
 
-  let reservation: string | null = null;
-  let consumed = 0;
-  let failure: string | null = null;
+  // La lectura con IA puede tardar o esperar a que Groq esté libre: se hace después de responder.
+  after(() => readInBackground(session, id));
+  redirect(await here(`/admin/importar/${id}`));
+}
+
+const READ_BUDGET_MS = 200_000;
+
+type Shop = Awaited<ReturnType<typeof shop>>;
+
+// Lee la foto o el PDF de una importación en cola. Si Groq está ocupado espera lo que indica
+// y vuelve a intentar, dentro de un presupuesto de tiempo. Si el presupuesto se agota, la
+// importación queda en cola con un aviso y el dueño puede reintentar.
+async function readInBackground(session: Shop, jobId: string) {
+  const { supabase, business, owner } = session;
+  const admin = createAdminSupabase();
+  const deadline = Date.now() + READ_BUDGET_MS;
   try {
-    const reserved = await supabase.rpc("reserve_ai_read", { p_business_id: business.id, p_units: 2 });
-    if (reserved.error || typeof reserved.data !== "string") {
-      throw new Error(reserved.error?.message.replace(/^ERROR:\s*/i, "") || "Llegaste al límite de lecturas con IA de hoy.");
+    const { data: job } = await supabase
+      .from("import_jobs")
+      .select("file_path, price_kind")
+      .eq("id", jobId)
+      .eq("business_id", business.id)
+      .maybeSingle();
+    if (!job?.file_path) throw new Error("No encontramos el archivo de la importación.");
+    const download = await supabase.storage.from("imports").download(job.file_path);
+    if (download.error || !download.data) throw new Error("No se pudo leer el archivo guardado.");
+    const bytes = new Uint8Array(await download.data.arrayBuffer());
+    const detected = detectImport(bytes, "");
+    if ("error" in detected || (detected.kind !== "image" && detected.kind !== "pdf")) {
+      throw new Error("El archivo no es una foto ni un PDF.");
     }
-    reservation = reserved.data;
-    const extracted = await extractPriceLines({ bytes, mime: detected.mime });
-    consumed = extracted.calls;
-    await closeReservation(reserved.data, consumed);
-    reservation = null;
-    const lineas = await enrich(
-      supabase,
-      business.id,
-      extracted.document.lineas.map(toDraft),
-      owner,
-      margin,
-      chosen,
-    );
-    await supabase.from("import_jobs").update({ result: { lineas } }).eq("id", id);
-  } catch (error) {
-    unstable_rethrow(error);
-    if (error instanceof AiCallError) consumed = error.calls;
-    failure = error instanceof Error ? error.message : "No se pudo leer el documento.";
-  } finally {
-    if (reservation) {
+    const chosen = priceKind(job.price_kind) ?? "compra";
+    const { data: settings } = await supabase
+      .from("business_settings")
+      .select("sale_margin_percent")
+      .eq("business_id", business.id)
+      .maybeSingle();
+    const margin = settings?.sale_margin_percent ?? 30;
+
+    for (;;) {
+      let reservation: string | null = null;
+      let consumed = 0;
       try {
-        await closeReservation(reservation, consumed);
+        const reserved = await supabase.rpc("reserve_ai_read", { p_business_id: business.id, p_units: 2 });
+        if (reserved.error || typeof reserved.data !== "string") {
+          throw new Error(reserved.error?.message.replace(/^ERROR:\s*/i, "") || "Llegaste al límite de lecturas con IA de hoy.");
+        }
+        reservation = reserved.data;
+        const extracted = await extractPriceLines({ bytes, mime: detected.mime });
+        consumed = extracted.calls;
+        await settleReservation(admin, business.id, reservation, consumed);
+        reservation = null;
+        const lineas = await enrich(
+          supabase,
+          business.id,
+          extracted.document.lineas.map(toDraft),
+          owner,
+          margin,
+          chosen,
+        );
+        await supabase
+          .from("import_jobs")
+          .update({ status: "revisando", result: { lineas } })
+          .eq("id", jobId)
+          .eq("business_id", business.id);
+        return;
       } catch (error) {
-        if (!failure) failure = error instanceof Error ? error.message : "No se pudo cerrar la lectura.";
+        if (error instanceof AiCallError) consumed = error.calls;
+        const message = error instanceof Error ? error.message : "No se pudo leer el documento.";
+        if (reservation) {
+          await settleReservation(admin, business.id, reservation, consumed).catch(() => undefined);
+        }
+        const wait = esperaPorOcupado(message);
+        if (wait === null) throw error;
+        if (Date.now() + wait * 1000 > deadline) {
+          await admin
+            .from("import_jobs")
+            .update({ result: { aviso: "La IA sigue ocupada. Podrás reintentar en unos minutos." } })
+            .eq("id", jobId)
+            .eq("business_id", business.id);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, wait * 1000));
       }
     }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "No se pudo leer el documento.";
+    await admin
+      .from("import_jobs")
+      .update({ status: "fallido", result: { aviso: message } })
+      .eq("id", jobId)
+      .eq("business_id", business.id);
   }
-  if (failure) {
-    await supabase.from("import_jobs").update({ status: "fallido" }).eq("id", id);
-    return fail("/admin/importar", failure);
-  }
+}
+
+// Vuelve a leer una importación que quedó atascada. Solo entra si la lectura lleva más de
+// STUCK_AFTER_MS sin terminar, así no se leen dos veces a la vez.
+export async function retryImport(formData: FormData) {
+  const session = await shop();
+  const { supabase, business } = session;
+  const id = text(formData.get("id"));
+  const { data: claimed } = await supabase
+    .from("import_jobs")
+    .update({ lectura_desde: new Date().toISOString(), result: {} })
+    .eq("id", id)
+    .eq("business_id", business.id)
+    .eq("status", "en_cola")
+    .lt("lectura_desde", new Date(Date.now() - STUCK_AFTER_MS).toISOString())
+    .select("id");
+  if (claimed?.length) after(() => readInBackground(session, id));
   redirect(await here(`/admin/importar/${id}`));
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { acceptAiDocument } from "../import/schema";
-import { groqBusyMessage } from "./busy";
+import { esperaPorOcupado, groqBusyMessage } from "./busy";
 
 test("una respuesta 429 de Groq avisa la espera y no se reintenta", async () => {
   const limited = new Response(JSON.stringify({ error: { message: "rate limit" } }), {
@@ -28,4 +28,10 @@ test("una respuesta 429 de Groq avisa la espera y no se reintenta", async () => 
     /ocupada/,
   );
   assert.equal(calls, 1);
+});
+
+test("reconoce el aviso de ocupado y devuelve los segundos a esperar", () => {
+  assert.equal(esperaPorOcupado("La IA está ocupada. Intenta de nuevo en 37 segundos."), 37);
+  assert.equal(esperaPorOcupado("Llegaste al límite de lecturas con IA de hoy."), null);
+  assert.equal(esperaPorOcupado("La IA está ocupada. Intenta de nuevo en 37 segundos. Otra cosa"), null);
 });

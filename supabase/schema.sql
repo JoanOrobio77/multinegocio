@@ -303,10 +303,11 @@ create table import_jobs (
   business_id uuid not null references businesses(id) on delete cascade,
   user_id uuid not null references auth.users(id),
   kind text not null check (kind in ('csv', 'xlsx', 'image', 'pdf')),
-  status text not null check (status in ('revisando', 'confirmado', 'fallido')),
+  status text not null check (status in ('en_cola', 'revisando', 'confirmado', 'fallido')),
   file_path text,
   result jsonb,
   price_kind text not null default 'compra' check (price_kind in ('compra', 'venta')),
+  lectura_desde timestamptz,
   created_at timestamptz not null default now(),
   check (file_path is null or char_length(file_path) <= 300)
 );

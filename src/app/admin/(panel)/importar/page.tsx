@@ -5,6 +5,8 @@ import { requireAdmin } from "@/lib/auth";
 import { aiConfigured, aiReadsPdf } from "@/lib/ai/client";
 
 export const metadata = { title: "Importar lista" };
+// La lectura de la factura sigue corriendo después de responder (ver import-actions.ts).
+export const maxDuration = 300;
 
 export default function ImportPage({ searchParams }: { searchParams: Promise<{ ok?: string; error?: string }> }) {
   return (

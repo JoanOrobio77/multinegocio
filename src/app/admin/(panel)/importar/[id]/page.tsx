@@ -1,10 +1,15 @@
+import Link from "next/link";
 import { Suspense } from "react";
-import { mapImportColumns } from "../../../import-actions";
+import { mapImportColumns, retryImport } from "../../../import-actions";
 import { ImportReview, type ReviewLine } from "@/components/import-review";
+import { ImportWaiting } from "@/components/import-waiting";
 import { requireAdmin } from "@/lib/auth";
 import { priceKindNotice, type PriceKind } from "@/lib/import/price";
+import { lecturaAtascada } from "@/lib/import/lectura";
 
 const field = "rounded-xl border border-black/10 px-3 py-2";
+// Reintentar la lectura desde aquí también sigue corriendo después de responder.
+export const maxDuration = 300;
 
 export default function ImportJobPage({
   params,
@@ -33,12 +38,43 @@ async function Job({
   if (business.template !== "tienda") return <p>La importación es para la tienda.</p>;
   const { data: job } = await supabase
     .from("import_jobs")
-    .select("id, result, status, price_kind")
+    .select("id, result, status, price_kind, lectura_desde")
     .eq("id", id)
     .eq("business_id", business.id)
     .maybeSingle();
   if (!job) return <p>No encontramos esa importación.</p>;
-  const result = (job.result ?? {}) as { headers?: string[]; rows?: string[][]; lineas?: ReviewLine[] };
+  const result = (job.result ?? {}) as { headers?: string[]; rows?: string[][]; lineas?: ReviewLine[]; aviso?: string };
+
+  if (job.status === "en_cola") {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold text-brand-900">Revisar importación</h1>
+        <ImportWaiting />
+        {result.aviso && <p className="rounded-xl bg-white p-4 text-sm text-slate-700 ring-1 ring-black/10">{result.aviso}</p>}
+        {lecturaAtascada(job.lectura_desde) && (
+          <form action={retryImport}>
+            <input type="hidden" name="id" value={job.id} />
+            <button className="rounded-xl bg-black px-4 py-2 font-bold text-white">Reintentar lectura</button>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  if (job.status === "fallido") {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-bold text-brand-900">Revisar importación</h1>
+        <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-red-700">
+          {result.aviso ?? "No pudimos leer este archivo."}
+        </p>
+        <Link href="/admin/importar" className="font-semibold text-brand-900 underline">
+          Subir otro archivo
+        </Link>
+      </div>
+    );
+  }
+
   const chosen: PriceKind = job.price_kind === "venta" ? "venta" : "compra";
   const priceNotice = priceKindNotice(chosen, (result.lineas ?? []).map((line) => line.tipo_precio_ia));
   const [{ data: categories }, { data: masters }] = await Promise.all([
