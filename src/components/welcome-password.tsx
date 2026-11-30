@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createBrowserSupabase } from "@/lib/supabase/browser";
+import { createImplicitBrowserSupabase } from "@/lib/supabase/browser";
 
 const inputClass = "mt-1 w-full rounded-xl border border-brand-100 px-4 py-3 outline-brand-700";
 
@@ -15,7 +15,7 @@ export function WelcomePassword() {
   const [ready, setReady] = useState<"wait" | "yes" | "no">("wait");
 
   useEffect(() => {
-    const supabase = createBrowserSupabase();
+    const supabase = createImplicitBrowserSupabase();
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
       if (active && data.session) setReady("yes");
@@ -45,7 +45,7 @@ export function WelcomePassword() {
     }
     setPending(true);
     setError(null);
-    const supabase = createBrowserSupabase();
+    const supabase = createImplicitBrowserSupabase();
     const { data } = await supabase.auth.getSession();
     if (!data.session) {
       setPending(false);
