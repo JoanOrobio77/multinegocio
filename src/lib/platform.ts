@@ -22,9 +22,14 @@ export function isSlug(value: string) {
   return value.length <= 48 && SLUG.test(value);
 }
 
-export function ownerWelcomeUrl(slug: string, env = process.env) {
+export function ownerWelcomeUrl(slug: string, env: Partial<NodeJS.ProcessEnv> = process.env) {
   const platform = hostname(env.NEXT_PUBLIC_PLATFORM_DOMAIN ?? "");
   if (platform) return `https://${slug}.${platform}/admin/bienvenida`;
+  // En un preview no hay subdominios: el negocio entra con ?negocio= en el mismo host.
+  const deployment = hostname(env.VERCEL_URL ?? "");
+  if (env.VERCEL_ENV === "preview" && deployment) {
+    return `https://${deployment}/admin/bienvenida?negocio=${slug}`;
+  }
   const port = env.PORT || "3000";
   return `http://${slug}.localhost:${port}/admin/bienvenida`;
 }

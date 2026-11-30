@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsx --test src/lib/import/import.test.ts src/lib/import/image.test.ts src/lib/import/purge.test.ts src/lib/ai/busy.test.ts"
+    "test": "tsx --test src/lib/import/import.test.ts src/lib/import/image.test.ts src/lib/import/purge.test.ts src/lib/ai/busy.test.ts src/lib/platform.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
