@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createImplicitBrowserSupabase } from "@/lib/supabase/browser";
+import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 const inputClass = "mt-1 w-full rounded-xl border border-brand-100 px-4 py-3 outline-brand-700";
 
@@ -15,8 +15,19 @@ export function WelcomePassword() {
   const [ready, setReady] = useState<"wait" | "yes" | "no">("wait");
 
   useEffect(() => {
-    const supabase = createImplicitBrowserSupabase();
+    const supabase = createBrowserSupabase();
     let active = true;
+    // La invitación y la recuperación traen los tokens en el #fragmento (flujo implícito).
+    // El cliente de @supabase/ssr usa PKCE y no los lee, así que los guardamos como sesión aquí.
+    const params = new URLSearchParams(window.location.hash.slice(1));
+    const accessToken = params.get("access_token");
+    const refreshToken = params.get("refresh_token");
+    if (accessToken && refreshToken) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      supabase.auth.setSession({ access_token: accessToken, refresh_token: refreshToken }).then(({ data, error }) => {
+        if (active && data.session && !error) setReady("yes");
+      });
+    }
     supabase.auth.getSession().then(({ data }) => {
       if (active && data.session) setReady("yes");
     });
@@ -45,7 +56,7 @@ export function WelcomePassword() {
     }
     setPending(true);
     setError(null);
-    const supabase = createImplicitBrowserSupabase();
+    const supabase = createBrowserSupabase();
     const { data } = await supabase.auth.getSession();
     if (!data.session) {
       setPending(false);
