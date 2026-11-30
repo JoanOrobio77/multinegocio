@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
-import { isPlatformConsoleHost } from "./lib/platform";
+import { isPlatformConsoleHost, isSlug } from "./lib/platform";
 import { tenantHint } from "./lib/tenant";
 
 async function resolvedSlug(hostHeader: string | null, negocio: string | null) {
@@ -16,8 +16,30 @@ async function resolvedSlug(hostHeader: string | null, negocio: string | null) {
   return { hint, slug: hint.slug };
 }
 
+// En pruebas (fuera de producción) recordamos el negocio de ?negocio= para que las rutas
+// sin ese parámetro, como /admin tras entrar o las redirecciones, sigan encontrando la tienda.
+const PREVIEW_COOKIE = "negocio_prueba";
+
 export async function proxy(request: NextRequest) {
-  const negocio = request.nextUrl.searchParams.get("negocio");
+  const fromUrl = request.nextUrl.searchParams.get("negocio");
+  const remembered = request.cookies.get(PREVIEW_COOKIE)?.value ?? null;
+  const response = await handleRequest(request, fromUrl ?? remembered);
+  if (process.env.VERCEL_ENV !== "production" && fromUrl && isSlug(fromUrl.trim().toLowerCase())) {
+    const slug = fromUrl.trim().toLowerCase();
+    if (slug !== remembered) {
+      response.cookies.set(PREVIEW_COOKIE, slug, {
+        path: "/",
+        httpOnly: true,
+        sameSite: "lax",
+        secure: request.nextUrl.protocol === "https:",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+    }
+  }
+  return response;
+}
+
+async function handleRequest(request: NextRequest, negocio: string | null) {
   const hostHeader = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
   const { hint, slug } = await resolvedSlug(hostHeader, negocio);
   const requestHeaders = new Headers(request.headers);
