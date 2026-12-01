@@ -51,6 +51,11 @@ async function handleRequest(request: NextRequest, negocio: string | null) {
   const isAdmin = path.startsWith("/admin");
   const isPlatform = path.startsWith("/plataforma");
 
+  // La raíz del dominio de la plataforma no es una tienda: lleva al superpanel.
+  if (path === "/" && !slug && isPlatformConsoleHost(hint.host)) {
+    return NextResponse.redirect(new URL("/plataforma", request.url));
+  }
+
   if (isPlatform && !isPlatformConsoleHost(hint.host)) {
     return new NextResponse("No encontrado", {
       status: 404,
