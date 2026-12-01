@@ -18,7 +18,7 @@ async function Shell({ children }: { children: ReactNode }) {
       <header className="border-b border-black/10 bg-[#fffaf6] px-4 py-5">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <img src="/skoply-logo.svg" alt="Skoply" width={48} height={48} className="h-12 w-12 shrink-0" />
+            <img src="/shelfly-logo.svg" alt="Shelfly" width={48} height={48} className="h-12 w-12 shrink-0" />
             <div>
             <p className="text-xs font-bold uppercase tracking-[0.22em] text-brand-700">Plataforma</p>
             <p className="text-sm font-semibold text-slate-500">Negocios</p>
