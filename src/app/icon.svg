@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600" role="img" aria-label="Skoply">
+  <rect width="600" height="600" fill="#FFFFFF"/>
+  <!-- Icono: tienda con toldo naranja, ventanas y puerta -->
+  <g transform="translate(150 120)">
+    <rect x="0" y="0" width="300" height="60" rx="12" fill="#F97316"/>
+    <path d="M30 60 H270 V230 H30 Z" fill="#0F766E"/>
+    <rect x="115" y="130" width="70" height="100" rx="8" fill="#FFFFFF"/>
+    <rect x="50" y="130" width="50" height="50" rx="6" fill="#FFFFFF"/>
+    <rect x="200" y="130" width="50" height="50" rx="6" fill="#FFFFFF"/>
+    <circle cx="175" cy="182" r="7" fill="#F97316"/>
+  </g>
+  <!-- Nombre de marca -->
+  <text x="300" y="500" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="96" font-weight="700" fill="#0F766E" letter-spacing="-2">skoply</text>
+</svg>
